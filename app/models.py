@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, ClassVar
 
@@ -6,6 +6,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Enum,
     ForeignKey,
@@ -49,6 +50,7 @@ class Client(Base):
     jira_project_key: Mapped[str | None] = mapped_column(String(32))
     # Receives draft-ready alerts and alerts for unassigned tasks.
     account_manager_id: Mapped[int | None] = mapped_column(ForeignKey("team_members.id"))
+    budget_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 1))  # retainer pool
     playbook: Mapped[dict[str, Any]] = mapped_column(server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -97,6 +99,8 @@ class Request(Base):
     summary: Mapped[str | None] = mapped_column(Text)
     priority: Mapped[Priority | None] = mapped_column(_pg_enum(Priority, "priority"))
     raw_payload: Mapped[dict[str, Any]] = mapped_column(server_default="{}")
+    # The AI's original plan, kept to measure how much AMs edit it (pilot metric).
+    llm_draft: Mapped[dict[str, Any] | None] = mapped_column()
     failure_reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -126,6 +130,8 @@ class Task(Base):
     estimated_hours: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
     requires_jira: Mapped[bool] = mapped_column(Boolean, server_default="false")
     jira_key: Mapped[str | None] = mapped_column(String(32), unique=True)
+    jira_issue_id: Mapped[str | None] = mapped_column(String(32), unique=True)
+    due_date: Mapped[date | None] = mapped_column(Date)
     status: Mapped[TaskStatus] = mapped_column(
         _pg_enum(TaskStatus, "task_status"), server_default=TaskStatus.DRAFT.value, index=True
     )
@@ -149,6 +155,32 @@ class TaskEdge(Base):
     child_id: Mapped[int] = mapped_column(
         ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True, index=True
     )
+
+
+class JiraWorklog(Base):
+    """One row per Jira worklog: updates replace seconds, deletes remove the row.
+    Burn = SUM(seconds), so edits never double-count (PRD defect #2)."""
+
+    __tablename__ = "jira_worklogs"
+
+    worklog_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
+    seconds: Mapped[int] = mapped_column(Integer)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class WebhookDelivery(Base):
+    """Replay protection: a delivery id is processed at most once per source."""
+
+    __tablename__ = "webhook_deliveries"
+    __table_args__ = (UniqueConstraint("source", "delivery_id", name="uq_webhook_delivery"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    source: Mapped[str] = mapped_column(String(32))
+    delivery_id: Mapped[str] = mapped_column(String(128))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class AuditEvent(Base):

@@ -7,8 +7,10 @@ with FOR UPDATE SKIP LOCKED, so several workers can run without double-sending.
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -34,6 +36,41 @@ class UnknownEvent(Exception):
 class Message:
     destination: str
     text: str
+    blocks: list[dict[str, Any]] | None = None
+
+
+@dataclass
+class Deps:
+    """Everything a handler may need. Unconfigured integrations are None (-> skipped)."""
+
+    notifier: Notifier
+    settings: Settings
+    jira: Any = None  # app.jira.JiraClient
+    fireflies: Any = None  # app.fireflies.FirefliesClient
+    transcriber: Any = None  # app.whatsapp.Transcriber
+    media: Any = None  # app.whatsapp.MediaFetcher
+
+
+def _handlers() -> dict[str, Callable[[Session, OutboxEvent, Deps], None]]:
+    """Non-Slack side effects. Everything else is rendered as a Slack message."""
+    from app import fireflies, jira, whatsapp
+
+    return {
+        EventType.JIRA_CREATE_ISSUE: lambda s, e, d: jira.handle_create_issue(
+            s, e, d.jira, d.settings.base_url),
+        EventType.FIREFLIES_FETCH: lambda s, e, d: fireflies.handle_fetch(s, e, d.fireflies),
+        EventType.TRANSCRIBE_MEDIA: lambda s, e, d: whatsapp.handle_transcribe(
+            s, e, d.media, d.transcriber),
+    }
+
+
+def deliver(session: Session, event: OutboxEvent, deps: Deps) -> None:
+    handler = _handlers().get(event.event_type)
+    if handler is not None:
+        handler(session, event, deps)
+        return
+    msg = render(session, event, deps.settings)
+    deps.notifier.send(msg.destination, msg.text, msg.blocks)
 
 
 # ---------------------------------------------------------------- rendering
@@ -58,10 +95,31 @@ def render(session: Session, event: OutboxEvent, settings: Settings) -> Message:
         if req is None:
             raise Undeliverable(f"request {p['request_id']} no longer exists")
         dest = _am_slack(session, req.client_id) or _triage(settings)
+        text = (f"New draft to review: {p.get('task_count', '?')} tasks for request #{req.id}\n"
+                f"{settings.base_url}/requests/{req.id}")
+        blocks = None
+        if settings.slack_signing_secret:  # interactivity configured: add an Approve button
+            blocks = [
+                {"type": "section", "text": {"type": "mrkdwn", "text": text}},
+                {"type": "actions", "elements": [
+                    {"type": "button", "action_id": "approve_draft", "style": "primary",
+                     "text": {"type": "plain_text", "text": "Approve & dispatch"},
+                     "value": str(req.id)},
+                    {"type": "button", "action_id": "open_draft", "url":
+                     f"{settings.base_url}/requests/{req.id}",
+                     "text": {"type": "plain_text", "text": "Review first"}},
+                ]},
+            ]
+        return Message(dest, text, blocks)
+    if event.event_type == EventType.JIRA_CONFLICT:
+        task = _task(session, p["task_id"])
+        req = session.get(Request, task.request_id)
+        dest = _am_slack(session, req.client_id if req else None) or _triage(settings)
         return Message(
             dest,
-            f"New draft to review: {p.get('task_count', '?')} tasks for request #{req.id}\n"
-            f"{settings.base_url}/requests/{req.id}",
+            f"Jira {p.get('jira_key', '')} changed status, but ATIOS couldn't apply it to "
+            f"*{task.title}* ({p.get('detail', '')}). Please check.\n"
+            f"{settings.base_url}/tasks/{task.id}",
         )
     if event.event_type == EventType.DECOMPOSITION_FAILED:
         req = session.get(Request, p["request_id"])
@@ -119,10 +177,14 @@ def backoff(attempts: int, settings: Settings) -> timedelta:
 
 
 def process_one(
-    factory: sessionmaker[Session], notifier: Notifier, settings: Settings | None = None
+    factory: sessionmaker[Session],
+    notifier: Notifier,
+    settings: Settings | None = None,
+    **integrations: Any,
 ) -> bool:
     """Deliver at most one due event. Returns False when nothing is due."""
     settings = settings or get_settings()
+    deps = Deps(notifier=notifier, settings=settings, **integrations)
     with factory.begin() as session:
         event = session.execute(
             select(OutboxEvent)
@@ -139,8 +201,8 @@ def process_one(
 
         event.attempts += 1
         try:
-            msg = render(session, event, settings)
-            notifier.send(msg.destination, msg.text)
+            with session.begin_nested():  # a failed handler can't leave half-written rows
+                deliver(session, event, deps)
         except Undeliverable as exc:
             event.status = OutboxStatus.SKIPPED
             event.last_error = str(exc)
@@ -160,11 +222,12 @@ def process_one(
     return True
 
 
-def run_forever(factory: sessionmaker[Session], notifier: Notifier, settings: Settings) -> None:
-    log.info("outbox worker started")
+def run_forever(factory: sessionmaker[Session], notifier: Notifier, settings: Settings,
+                **integrations: Any) -> None:
+    log.info("outbox worker started with %s", sorted(k for k, v in integrations.items() if v))
     while True:
         try:
-            while process_one(factory, notifier, settings):
+            while process_one(factory, notifier, settings, **integrations):
                 pass
         except Exception:
             log.exception("outbox loop error")
@@ -179,7 +242,29 @@ def main() -> None:
     from app.db import SessionLocal
     from app.notify import SlackNotifier
 
-    run_forever(SessionLocal, SlackNotifier(settings.slack_bot_token), settings)
+    run_forever(SessionLocal, SlackNotifier(settings.slack_bot_token), settings,
+                **build_integrations(settings))
+
+
+def build_integrations(settings: Settings) -> dict[str, Any]:
+    """Real clients for whichever integrations are configured; the rest stay None."""
+    out: dict[str, Any] = {}
+    if settings.jira_site and settings.jira_email and settings.jira_api_token:
+        from app.jira import JiraRestClient
+
+        out["jira"] = JiraRestClient(settings.jira_site, settings.jira_email,
+                                     settings.jira_api_token)
+    if settings.fireflies_api_key:
+        from app.fireflies import FirefliesApiClient
+
+        out["fireflies"] = FirefliesApiClient(settings.fireflies_api_key)
+    if settings.twilio_account_sid and settings.twilio_auth_token:
+        from app.whatsapp import GatewayTranscriber, TwilioMediaFetcher
+
+        out["media"] = TwilioMediaFetcher(settings.twilio_account_sid, settings.twilio_auth_token)
+        if settings.llm_base_url:
+            out["transcriber"] = GatewayTranscriber(settings)
+    return out
 
 
 if __name__ == "__main__":

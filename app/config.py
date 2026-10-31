@@ -50,6 +50,32 @@ class Settings(BaseSettings):
     llm_max_attempts: int = 3
     decompose_poll_seconds: float = 5.0
 
+    # Jira Cloud (REST v3, basic auth with an API token). Register a webhook for
+    # issue + worklog events at {BASE_URL}/webhooks/jira with this secret.
+    jira_site: str = ""  # e.g. https://envigo.atlassian.net
+    jira_email: str = ""
+    jira_api_token: str = ""
+    jira_webhook_secret: str = ""
+
+    # Fireflies (GraphQL API + webhook at {BASE_URL}/webhooks/fireflies)
+    fireflies_api_key: str = ""
+    fireflies_webhook_secret: str = ""
+
+    # Slack interactivity (Approve button): request URL {BASE_URL}/slack/interactions
+    slack_signing_secret: str = ""
+
+    # Twilio WhatsApp (webhook {BASE_URL}/webhooks/twilio). Voice notes are transcribed via the
+    # LLM gateway's OpenAI-compatible /audio/transcriptions endpoint.
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    transcription_model: str = "whisper-1"
+
+    # Webhook abuse limit per source (requests per minute, per process)
+    webhook_rate_per_minute: int = 120
+
+    # Retention: drop email/transcript bodies this many days after a request is closed
+    retention_days: int = 180
+
     outbox_max_attempts: int = 8
     outbox_backoff_base_seconds: int = 30
     outbox_backoff_max_seconds: int = 3600

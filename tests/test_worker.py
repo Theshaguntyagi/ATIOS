@@ -175,9 +175,9 @@ def test_concurrent_workers_send_each_event_exactly_once(factory: sessionmaker[S
     lock = threading.Lock()
     original = notifier.send
 
-    def thread_safe_send(dest, text):
+    def thread_safe_send(dest, text, blocks=None):
         with lock:
-            original(dest, text)
+            original(dest, text, blocks)
 
     notifier.send = thread_safe_send  # type: ignore[method-assign]
     workers = 4

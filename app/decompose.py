@@ -229,7 +229,12 @@ def process_one(
     try:
         req = session.execute(
             select(Request)
-            .where(Request.status == RequestStatus.RECEIVED, Request.client_id.is_not(None))
+            .where(
+                Request.status == RequestStatus.RECEIVED,
+                Request.client_id.is_not(None),
+                # voice notes wait for their transcript
+                Request.raw_payload["awaiting_media"].as_boolean().is_not(True),
+            )
             .order_by(Request.id)
             .limit(1)
             .with_for_update(skip_locked=True)
@@ -290,7 +295,9 @@ def _attempt(
             reply = ""
         try:
             plan = LlmPlan.model_validate(extract_json(reply))
-            return to_payload(session, req, client, plan), ""
+            payload = to_payload(session, req, client, plan)
+            req.llm_draft = plan.model_dump(mode="json")  # baseline for the edit-rate metric
+            return payload, ""
         except (ValueError, ValidationError) as exc:
             last_error = _short_error(exc) if reply else "empty reply (no content)"
             log.info("request %s attempt %s invalid: %s", req.id, attempt, last_error)

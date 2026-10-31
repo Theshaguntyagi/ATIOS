@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.contracts import DispatchPayload
 from app.enums import RequestStatus, TaskStatus
-from app.models import Request, Task, TaskEdge
+from app.models import Client, Request, Task, TaskEdge
 from app.outbox import EventType, enqueue
 
 S = TaskStatus
@@ -173,6 +173,53 @@ def transition_status(
     return task
 
 
+class ExternalStatusConflict(Exception):
+    """An external system (Jira) reports a status ATIOS can't reach (e.g. task still Blocked)."""
+
+
+def system_transition(
+    session: Session, task_id: int, target: TaskStatus, actor: str
+) -> list[TaskStatus]:
+    """Move a task to `target` for an external system by walking legal user transitions.
+
+    Jira can jump To Do -> Done; ALLOWED_TRANSITIONS stays strict for people, so we take the
+    shortest legal path (e.g. ready -> in_progress -> done), applying every cascade on the way.
+    Returns the statuses passed through ([] if already there)."""
+    task = _lock_task(session, task_id)
+    if task.status == target:
+        return []
+    if task.status in (S.DRAFT, S.BLOCKED):
+        raise ExternalStatusConflict(
+            f"task {task_id} is {task.status} in ATIOS; external system reports {target}"
+        )
+    path = _shortest_path(task.status, target)
+    if path is None:
+        raise ExternalStatusConflict(f"task {task_id}: no legal path {task.status} -> {target}")
+    for step in path:
+        transition_status(session, task_id, step, actor=actor)
+    return path
+
+
+def _shortest_path(start: TaskStatus, goal: TaskStatus) -> list[TaskStatus] | None:
+    from collections import deque
+
+    prev: dict[TaskStatus, TaskStatus | None] = {start: None}
+    queue = deque([start])
+    while queue:
+        node = queue.popleft()
+        if node == goal:
+            path = []
+            while prev[node] is not None:
+                path.append(node)
+                node = prev[node]  # type: ignore[assignment]
+            return path[::-1]
+        for nxt in sorted(ALLOWED_TRANSITIONS[node]):
+            if nxt not in prev:
+                prev[nxt] = node
+                queue.append(nxt)
+    return None
+
+
 # ---------------------------------------------------------------- internals
 
 
@@ -261,3 +308,9 @@ def _notify_ready(session: Session, task: Task) -> None:
         EventType.TASK_READY,
         {"task_id": task.id, "assignee_id": task.assignee_id, "title": task.title},
     )
+    if task.requires_jira and not task.jira_key:
+        req = session.get(Request, task.request_id)
+        client = session.get(Client, req.client_id) if req and req.client_id else None
+        if client is not None and client.jira_sync_enabled:
+            # Created when the work can start (PRD), idempotent in the worker.
+            enqueue(session, EventType.JIRA_CREATE_ISSUE, {"task_id": task.id})

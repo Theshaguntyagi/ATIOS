@@ -1,0 +1,223 @@
+"""Inbound webhooks: Jira, Fireflies, Twilio (WhatsApp) and Slack interactivity.
+
+Every endpoint: per-source rate limit -> signature check on the RAW body (constant-time) ->
+replay protection (UNIQUE source+delivery id) -> work in one transaction. No session cookie or
+CSRF here: authenticity comes from the signature. An endpoint whose secret isn't configured
+returns 503 instead of accepting unsigned calls.
+
+Signature schemes (checked against vendor docs, 2026-10):
+- Jira / Fireflies: X-Hub-Signature = "sha256=" + hex(HMAC-SHA256(secret, body))
+  (Fireflies V1 sends the bare hex digest; both forms accepted).
+- Slack: X-Slack-Signature = "v0=" + hex(HMAC-SHA256(secret, "v0:{ts}:{body}")), ts within 5 min.
+- Twilio: X-Twilio-Signature checked with Twilio's own RequestValidator against the public URL.
+"""
+
+import hashlib
+import hmac
+import json
+import logging
+import time
+from collections import defaultdict, deque
+from collections.abc import Callable
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session, sessionmaker
+
+from app import fireflies, jira, whatsapp
+from app.audit import member_actor
+from app.config import Settings
+from app.models import Client, TeamMember, WebhookDelivery
+from app.models import Request as WorkRequest
+from app.outbox import EventType, enqueue
+from app.state_machine import InvalidRequestState, dispatch_request
+
+log = logging.getLogger("atios.webhooks")
+SLACK_MAX_SKEW_SECONDS = 300
+
+
+# ---------------------------------------------------------------- verification (pure)
+
+
+def verify_hub_signature(secret: str, body: bytes, header: str | None) -> bool:
+    if not secret or not header:
+        return False
+    sent = header.strip()
+    sent = sent.split("=", 1)[1] if sent.lower().startswith("sha256=") else sent
+    expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sent.lower(), expected)
+
+
+def verify_slack_signature(secret: str, timestamp: str | None, body: bytes,
+                           signature: str | None, now: float | None = None) -> bool:
+    if not (secret and timestamp and signature):
+        return False
+    try:
+        ts = int(timestamp)
+    except ValueError:
+        return False
+    if abs((now if now is not None else time.time()) - ts) > SLACK_MAX_SKEW_SECONDS:
+        return False  # replayed or clock-skewed
+    base = b"v0:" + timestamp.encode() + b":" + body
+    expected = "v0=" + hmac.new(secret.encode(), base, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(signature, expected)
+
+
+def verify_twilio_signature(auth_token: str, url: str, params: dict[str, str],
+                            signature: str | None) -> bool:
+    if not (auth_token and signature):
+        return False
+    from twilio.request_validator import RequestValidator
+
+    return RequestValidator(auth_token).validate(url, params, signature)
+
+
+class RateLimiter:
+    """Sliding one-minute window per key, in process memory (enough for one app instance)."""
+
+    def __init__(self, per_minute: int) -> None:
+        self.per_minute = per_minute
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+
+    def allow(self, key: str, now: float | None = None) -> bool:
+        now = time.monotonic() if now is None else now
+        q = self._hits[key]
+        while q and now - q[0] > 60:
+            q.popleft()
+        if len(q) >= self.per_minute:
+            return False
+        q.append(now)
+        return True
+
+
+def first_delivery(session: Session, source: str, delivery_id: str) -> bool:
+    inserted = session.execute(
+        insert(WebhookDelivery).values(source=source, delivery_id=delivery_id[:128])
+        .on_conflict_do_nothing(constraint="uq_webhook_delivery").returning(WebhookDelivery.id)
+    ).scalar_one_or_none()
+    return inserted is not None
+
+
+def _post_to_slack_response_url(url: str, body: dict[str, Any]) -> None:
+    import httpx2
+
+    if not url.startswith("https://hooks.slack.com/"):
+        raise ValueError("unexpected response_url")  # SSRF guard
+    httpx2.post(url, json=body, timeout=10)
+
+
+# ---------------------------------------------------------------- router
+
+
+def build_router(
+    factory: sessionmaker[Session],
+    settings: Settings,
+    slack_responder: Callable[[str, dict[str, Any]], None] | None = None,
+) -> APIRouter:
+    router = APIRouter()
+    limiter = RateLimiter(settings.webhook_rate_per_minute)
+
+    def guard(source: str, secret: str) -> None:
+        if not limiter.allow(source):
+            raise HTTPException(429, "rate limited")
+        if not secret:
+            raise HTTPException(503, f"{source} webhook is not configured")
+
+    @router.post("/webhooks/jira")
+    async def jira_webhook(request: Request) -> dict[str, str]:
+        guard("jira", settings.jira_webhook_secret)
+        body = await request.body()
+        if not verify_hub_signature(settings.jira_webhook_secret, body,
+                                    request.headers.get("x-hub-signature")):
+            raise HTTPException(401, "bad signature")
+        delivery = request.headers.get("x-atlassian-webhook-identifier") or \
+            hashlib.sha256(body).hexdigest()
+        payload = json.loads(body or b"{}")
+        with factory.begin() as s:
+            if not first_delivery(s, "jira", delivery):
+                return {"result": "duplicate"}
+            result = jira.apply_webhook(s, payload)
+        log.info("jira webhook: %s", result)
+        return {"result": result}
+
+    @router.post("/webhooks/fireflies")
+    async def fireflies_webhook(request: Request) -> dict[str, str]:
+        guard("fireflies", settings.fireflies_webhook_secret)
+        body = await request.body()
+        if not verify_hub_signature(settings.fireflies_webhook_secret, body,
+                                    request.headers.get("x-hub-signature")):
+            raise HTTPException(401, "bad signature")
+        mid = fireflies.meeting_id_from_webhook(json.loads(body or b"{}"))
+        if mid is None:
+            return {"result": "ignored"}
+        with factory.begin() as s:
+            if not first_delivery(s, "fireflies", mid):
+                return {"result": "duplicate"}
+            enqueue(s, EventType.FIREFLIES_FETCH, {"meeting_id": mid})
+        return {"result": "queued"}
+
+    @router.post("/webhooks/twilio")
+    async def twilio_webhook(request: Request) -> Response:
+        guard("twilio", settings.twilio_auth_token)
+        form = {k: str(v) for k, v in (await request.form()).items()}
+        # Validate against the public URL Twilio called, not the proxied internal one.
+        url = settings.base_url.rstrip("/") + "/webhooks/twilio"
+        if not verify_twilio_signature(settings.twilio_auth_token, url, form,
+                                       request.headers.get("x-twilio-signature")):
+            raise HTTPException(401, "bad signature")
+        try:
+            with factory.begin() as s:
+                whatsapp.ingest_twilio(s, form)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return Response('<?xml version="1.0" encoding="UTF-8"?><Response/>',
+                        media_type="text/xml")
+
+    @router.post("/slack/interactions")
+    async def slack_interactions(request: Request) -> Response:
+        guard("slack", settings.slack_signing_secret)
+        body = await request.body()
+        if not verify_slack_signature(settings.slack_signing_secret,
+                                      request.headers.get("x-slack-request-timestamp"), body,
+                                      request.headers.get("x-slack-signature")):
+            raise HTTPException(401, "bad signature")
+        form = await request.form()
+        payload = json.loads(str(form.get("payload", "{}")))
+        action = next((a for a in payload.get("actions", [])
+                       if a.get("action_id") == "approve_draft"), None)
+        if action is None:
+            return JSONResponse({})  # e.g. the "Review first" link button
+        text = _approve_from_slack(factory, (payload.get("user") or {}).get("id", ""),
+                                   int(action.get("value", "0")))
+        if payload.get("response_url"):
+            respond = slack_responder or _post_to_slack_response_url
+            respond(payload["response_url"],
+                            {"replace_original": False, "response_type": "ephemeral",
+                             "text": text})
+        return JSONResponse({})
+
+    return router
+
+
+def _approve_from_slack(factory: sessionmaker[Session], slack_user_id: str, rid: int) -> str:
+    from app.web import can_manage_request  # same permission rule as the web route
+
+    with factory.begin() as s:
+        member = s.scalar(select(TeamMember).where(TeamMember.slack_user_id == slack_user_id,
+                                                   TeamMember.is_active.is_(True)))
+        if member is None:
+            return "Your Slack account isn't linked to an active ATIOS team member."
+        req = s.get(WorkRequest, rid)
+        if req is None:
+            return f"Request #{rid} no longer exists."
+        client = s.get(Client, req.client_id) if req.client_id else None
+        if not can_manage_request(member, client):
+            return "Only the client's account manager or an admin can approve this draft."
+        try:
+            tasks = dispatch_request(s, rid, actor=member_actor(member.id))
+        except InvalidRequestState:
+            return f"Request #{rid} is already {req.status.value}; nothing to approve."
+        return f"Approved request #{rid}: {len(tasks)} tasks dispatched."

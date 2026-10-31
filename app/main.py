@@ -11,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import web
+from app import web, webhooks
 from app.admin import mount_admin
 from app.auth import build_router, current_member_dependency
 from app.config import Settings, get_settings
@@ -45,6 +45,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.include_router(build_router(settings, factory))
     app.include_router(web.build_router(factory, make_storage(settings), settings))
+    app.include_router(webhooks.build_router(factory, settings))
     mount_admin(app, engine, factory, secret)
 
     @app.exception_handler(web.NeedsLogin)

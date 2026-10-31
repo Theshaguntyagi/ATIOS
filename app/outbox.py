@@ -10,6 +10,10 @@ class EventType:
     UPSTREAM_REOPENED = "upstream_reopened"  # notify assignee: a parent was reopened
     DRAFT_READY = "draft_ready"  # notify AM: graph waiting for approval
     DECOMPOSITION_FAILED = "decomposition_failed"  # notify AM: break it down manually
+    JIRA_CREATE_ISSUE = "jira_create_issue"  # create (or find) the Jira issue for a task
+    JIRA_CONFLICT = "jira_conflict"  # notify AM: Jira status can't be applied in ATIOS
+    FIREFLIES_FETCH = "fireflies_fetch"  # fetch a transcript and ingest it as a request
+    TRANSCRIBE_MEDIA = "transcribe_media"  # voice note -> text, then release the request
 
 
 def enqueue(session: Session, event_type: str, payload: dict[str, Any]) -> None:

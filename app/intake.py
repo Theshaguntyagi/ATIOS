@@ -3,6 +3,7 @@
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from email.utils import parseaddr
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -50,7 +51,11 @@ def normalize_email(raw: str) -> str | None:
 
 
 def match_client(session: Session, sender: str, channel: Source = Source.GMAIL) -> int | None:
-    """Exact contact match first, then a domain-level contact ("@acme.com")."""
+    """Exact contact match first, then a domain-level contact ("@acme.com").
+    Non-email channels (WhatsApp) match the normalized identity exactly."""
+    if channel == Source.WHATSAPP:
+        return session.scalar(select(ClientContact.client_id).where(
+            ClientContact.channel == channel, ClientContact.identity == sender.strip().lower()))
     email = normalize_email(sender)
     if email is None:
         return None
@@ -107,12 +112,22 @@ def assign_client(
     return req
 
 
-def ingest_message(session: Session, msg: InboundMessage) -> int | None:
+_MATCH = object()
+
+
+def ingest_message(
+    session: Session,
+    msg: InboundMessage,
+    client_id: int | object | None = _MATCH,
+    extra: dict[str, Any] | None = None,
+) -> int | None:
     """Insert a Request. Returns its id, or None if this message was already ingested.
 
-    Uses ON CONFLICT DO NOTHING (not try/except IntegrityError, which would abort the
-    surrounding Postgres transaction)."""
-    client_id = match_client(session, msg.sender, msg.source)
+    client_id: pass explicitly when the caller already matched the client (e.g. Fireflies
+    attendees); by default the sender is matched. Uses ON CONFLICT DO NOTHING (not
+    try/except IntegrityError, which would abort the surrounding Postgres transaction)."""
+    if client_id is _MATCH:
+        client_id = match_client(session, msg.sender, msg.source)
     raw = {
         "from": msg.sender,
         "sender_email": normalize_email(msg.sender),
@@ -122,6 +137,7 @@ def ingest_message(session: Session, msg: InboundMessage) -> int | None:
         "thread_id": msg.thread_id,
         "received_at": msg.received_at.isoformat() if msg.received_at else None,
         "attachments": [asdict(a) for a in msg.attachments],
+        **(extra or {}),
     }
     stmt = (
         insert(Request)

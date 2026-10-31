@@ -63,6 +63,16 @@ def render(session: Session, event: OutboxEvent, settings: Settings) -> Message:
             f"New draft to review: {p.get('task_count', '?')} tasks for request #{req.id}\n"
             f"{settings.base_url}/requests/{req.id}",
         )
+    if event.event_type == EventType.DECOMPOSITION_FAILED:
+        req = session.get(Request, p["request_id"])
+        if req is None:
+            raise Undeliverable(f"request {p['request_id']} no longer exists")
+        dest = _am_slack(session, req.client_id) or _triage(settings)
+        return Message(
+            dest,
+            f"Couldn't break down request #{req.id} automatically. "
+            f"Please break it down manually:\n{settings.base_url}/requests/{req.id}",
+        )
     raise UnknownEvent(f"unknown event type {event.event_type!r}")
 
 

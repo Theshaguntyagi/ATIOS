@@ -9,6 +9,7 @@ class EventType:
     TASK_READY = "task_ready"  # notify assignee: task can start
     UPSTREAM_REOPENED = "upstream_reopened"  # notify assignee: a parent was reopened
     DRAFT_READY = "draft_ready"  # notify AM: graph waiting for approval
+    DECOMPOSITION_FAILED = "decomposition_failed"  # notify AM: break it down manually
 
 
 def enqueue(session: Session, event_type: str, payload: dict[str, Any]) -> None:

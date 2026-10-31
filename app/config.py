@@ -36,6 +36,15 @@ class Settings(BaseSettings):
     gmail_mailbox: str = ""
     gmail_poll_seconds: float = 60.0
 
+    # LLM via the Bifrost gateway (OpenAI-compatible /chat/completions).
+    llm_base_url: str = ""  # e.g. https://bifrost.internal/v1
+    llm_api_key: str = ""
+    llm_model: str = ""
+    llm_timeout_seconds: float = 90.0
+    llm_json_mode: bool = True  # send response_format={"type":"json_object"}
+    llm_max_attempts: int = 3
+    decompose_poll_seconds: float = 5.0
+
     outbox_max_attempts: int = 8
     outbox_backoff_base_seconds: int = 30
     outbox_backoff_max_seconds: int = 3600

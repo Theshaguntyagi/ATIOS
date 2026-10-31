@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app import audit
 from app.config import Settings, get_settings
 from app.contracts import TEMP_ID_PATTERN, DispatchPayload
 from app.enums import Priority, RequestStatus, Role, TaskStatus
@@ -252,13 +253,15 @@ def process_one(
             payload, reason = None, f"internal error: {type(exc).__name__}: {exc}"
 
         if payload is not None:
-            create_draft(session, payload)
+            create_draft(session, payload, actor="system:decompose")
             session.commit()
             log.info("request %s drafted with %s tasks", req.id, len(payload.tasks))
             return True
 
         req.status = RequestStatus.FAILED
         req.failure_reason = reason[:2000]
+        audit.record(session, "system:decompose", "request", req.id, "decomposition_failed",
+                     reason=req.failure_reason)
         enqueue(session, EventType.DECOMPOSITION_FAILED,
                 {"request_id": req.id, "reason": req.failure_reason})
         session.commit()

@@ -36,4 +36,36 @@
 <h2>Unlocks</h2>
 {% if children %}<table>{% for c in children %}<tr><td><a href="/tasks/{{ c.id }}">{{ c.title }}</a></td><td><span class="pill">{{ STATUS_LABELS[c.status] }}</span></td></tr>{% endfor %}</table>
 {% else %}<p class="muted">Nothing.</p>{% endif %}
+
+<h2 id="files">Files</h2>
+{% if files %}<table>{% for f in files %}<tr><td><a href="/attachments/{{ f.id }}">{{ f.original_name }}</a></td>
+  <td class="muted">{{ (f.size_bytes / 1024) | round(1) }} KB</td><td class="muted">{{ f.created_at.strftime('%d %b %H:%M') }}</td></tr>{% endfor %}</table>
+{% else %}<p class="muted">No files yet.</p>{% endif %}
+{% if can_upload %}
+<form method="post" action="/tasks/{{ task.id }}/attachments" enctype="multipart/form-data" class="row card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="file" name="file" required style="max-width:360px">
+  <button class="secondary">Upload (max {{ max_upload_mb }} MB)</button>
+</form>
+{% endif %}
+
+<h2 id="comments">Comments</h2>
+{% for c, author in comments %}
+<div class="card"><strong>{{ author.name }}</strong> <span class="muted">· {{ c.created_at.strftime('%d %b %H:%M') }}</span>
+  <div style="white-space:pre-wrap">{{ c.body }}</div></div>
+{% else %}<p class="muted">No comments yet.</p>{% endfor %}
+<form method="post" action="/tasks/{{ task.id }}/comments" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <textarea name="body" required placeholder="Add a comment"></textarea>
+  <div style="margin-top:8px"><button class="secondary">Comment</button></div>
+</form>
+
+<h2>History</h2>
+{% if history %}<table>{% for h in history %}<tr>
+  <td class="muted" style="width:140px">{{ h.at.strftime('%d %b %H:%M') }}</td>
+  <td>{{ actor_name(h.actor) }}</td>
+  <td>{% if h.action == 'status_changed' %}{{ h.data.get('from', '') | replace('_', ' ') }} → {{ h.data.get('to', '') | replace('_', ' ') }}{% if h.data.get('because_of_task') %} <span class="muted">(after task #{{ h.data.get('because_of_task') }})</span>{% endif %}
+      {% elif h.action == 'file_attached' %}attached {{ h.data.get('name') }}{% else %}{{ h.action | replace('_', ' ') }}{% endif %}</td>
+</tr>{% endfor %}</table>
+{% else %}<p class="muted">No history yet.</p>{% endif %}
 {% endblock %}

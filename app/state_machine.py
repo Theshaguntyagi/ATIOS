@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import audit
 from app.contracts import DispatchPayload
 from app.enums import RequestStatus, TaskStatus
 from app.models import Request, Task, TaskEdge
@@ -41,18 +42,19 @@ class InvalidRequestState(Exception):
 # ---------------------------------------------------------------- draft & dispatch
 
 
-def create_draft(session: Session, payload: DispatchPayload) -> list[Task]:
+def create_draft(session: Session, payload: DispatchPayload, actor: str = audit.SYSTEM) -> list[Task]:
     """Stage a validated graph as DRAFT tasks for AM review."""
     req = _lock_request(session, payload.request_id)
     if req.status not in (RequestStatus.RECEIVED, RequestStatus.FAILED):
         raise InvalidRequestState(f"request {req.id} is {req.status}, cannot draft")
     tasks = _insert_graph(session, req, payload)
+    audit.record(session, actor, "request", req.id, "drafted", task_count=len(tasks))
     enqueue(session, EventType.DRAFT_READY, {"request_id": req.id, "task_count": len(tasks)})
     session.flush()
     return tasks
 
 
-def replace_draft(session: Session, payload: DispatchPayload) -> list[Task]:
+def replace_draft(session: Session, payload: DispatchPayload, actor: str = audit.SYSTEM) -> list[Task]:
     """AM edit of a staged draft: swap the whole graph atomically.
 
     Rebuilding from a validated DispatchPayload keeps remaining_parents and acyclicity correct
@@ -64,6 +66,7 @@ def replace_draft(session: Session, payload: DispatchPayload) -> list[Task]:
         session.delete(task)  # edges cascade
     session.flush()
     tasks = _insert_graph(session, req, payload)
+    audit.record(session, actor, "request", req.id, "draft_edited", task_count=len(tasks))
     session.flush()
     return tasks
 
@@ -101,7 +104,7 @@ def _insert_graph(session: Session, req: Request, payload: DispatchPayload) -> l
     return list(tasks.values())
 
 
-def dispatch_request(session: Session, request_id: int) -> list[Task]:
+def dispatch_request(session: Session, request_id: int, actor: str = audit.SYSTEM) -> list[Task]:
     """AM approval: DRAFT -> READY (no parents) or BLOCKED (has parents)."""
     req = _lock_request(session, request_id)
     if req.status != RequestStatus.DRAFTED:
@@ -122,16 +125,19 @@ def dispatch_request(session: Session, request_id: int) -> list[Task]:
         if task.status != S.DRAFT:
             raise InvalidRequestState(f"task {task.id} is {task.status}, expected draft")
         target = S.READY if task.remaining_parents == 0 else S.BLOCKED
-        _set_status(session, task, target)
+        _set_status(session, task, target, actor)
         if target == S.READY:
             _notify_ready(session, task)
 
     req.status = RequestStatus.DISPATCHED
+    audit.record(session, actor, "request", req.id, "dispatched", task_count=len(tasks))
     session.flush()
     return list(tasks)
 
 
-def reject_draft(session: Session, request_id: int, reason: str | None = None) -> None:
+def reject_draft(
+    session: Session, request_id: int, reason: str | None = None, actor: str = audit.SYSTEM
+) -> None:
     req = _lock_request(session, request_id)
     if req.status != RequestStatus.DRAFTED:
         raise InvalidRequestState(f"request {req.id} is {req.status}, cannot reject")
@@ -139,13 +145,16 @@ def reject_draft(session: Session, request_id: int, reason: str | None = None) -
         session.delete(task)  # edges cascade
     req.status = RequestStatus.REJECTED
     req.failure_reason = reason
+    audit.record(session, actor, "request", req.id, "rejected", reason=reason)
     session.flush()
 
 
 # ---------------------------------------------------------------- user transitions
 
 
-def transition_status(session: Session, task_id: int, to_status: TaskStatus) -> Task:
+def transition_status(
+    session: Session, task_id: int, to_status: TaskStatus, actor: str = audit.SYSTEM
+) -> Task:
     """Apply a user-requested status change, plus any downstream unblock/re-block."""
     task = _lock_task(session, task_id)
     from_status = task.status
@@ -155,7 +164,7 @@ def transition_status(session: Session, task_id: int, to_status: TaskStatus) -> 
     if to_status == S.READY and task.remaining_parents > 0:
         # "Un-starting" a task whose parent was reopened meanwhile: it must wait again.
         to_status = S.BLOCKED
-    _set_status(session, task, to_status)
+    _set_status(session, task, to_status, actor)
     if to_status == S.DONE:
         _release_children(session, task)
     elif from_status == S.DONE:
@@ -172,7 +181,7 @@ def _release_children(session: Session, parent: Task) -> None:
         child.remaining_parents -= 1
         session.flush()  # surface CHECK violation (counter < 0) immediately
         if child.remaining_parents == 0 and child.status == S.BLOCKED:
-            _set_status(session, child, S.READY)
+            _set_status(session, child, S.READY, audit.SYSTEM, cause=parent.id)
             _notify_ready(session, child)
 
 
@@ -180,7 +189,7 @@ def _reblock_children(session: Session, parent: Task) -> None:
     for child in _lock_children(session, parent.id):
         child.remaining_parents += 1
         if child.status == S.READY:
-            _set_status(session, child, S.BLOCKED)
+            _set_status(session, child, S.BLOCKED, audit.SYSTEM, cause=parent.id)
         elif child.status in (S.IN_PROGRESS, S.IN_REVIEW, S.DONE):
             enqueue(
                 session,
@@ -233,8 +242,16 @@ def _lock_request(session: Session, request_id: int) -> Request:
     return req
 
 
-def _set_status(session: Session, task: Task, status: TaskStatus) -> None:
+def _set_status(
+    session: Session, task: Task, status: TaskStatus, actor: str, cause: int | None = None
+) -> None:
     # Callers hold a FOR UPDATE lock on `task`, so this read-modify-write is safe.
+    if task.status == status:
+        return
+    data = {"from": task.status.value, "to": status.value}
+    if cause is not None:
+        data["because_of_task"] = cause
+    audit.record(session, actor, "task", task.id, "status_changed", **data)
     task.status = status
 
 

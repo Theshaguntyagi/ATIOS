@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     google_workspace_domain: str = ""  # e.g. envigo.co.in; tokens from other domains rejected
 
+    # Attachments: S3 when S3_BUCKET is set (AWS creds from the environment), else local disk.
+    s3_bucket: str = ""
+    upload_dir: str = ".data/uploads"
+    max_upload_mb: int = 25
+
     # Public URL of the app, used in links inside Slack messages.
     base_url: str = "http://localhost:8000"
 

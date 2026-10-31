@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app import audit
 from app.enums import RequestStatus, Source
 from app.models import Client, ClientContact, Request
 
@@ -75,7 +76,11 @@ class TriageError(Exception):
 
 
 def assign_client(
-    session: Session, request_id: int, client_id: int, remember_sender: bool = False
+    session: Session,
+    request_id: int,
+    client_id: int,
+    remember_sender: bool = False,
+    actor: str = "system:triage",
 ) -> Request:
     """Triage: attach an unmatched request to a client (makes it eligible for decomposition).
     Optionally store the sender as an exact contact so future emails match automatically."""
@@ -90,6 +95,7 @@ def assign_client(
     if session.get(Client, client_id) is None:
         raise TriageError(f"client {client_id} not found")
     req.client_id = client_id
+    audit.record(session, actor, "request", req.id, "client_assigned", client_id=client_id)
     sender = (req.raw_payload or {}).get("sender_email")
     if remember_sender and sender:
         session.execute(

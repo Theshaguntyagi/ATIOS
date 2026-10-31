@@ -8,19 +8,31 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 from sqlalchemy import case, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app import audit
+from app.audit import member_actor
 from app.auth import SESSION_KEY
+from app.config import Settings
 from app.contracts import DispatchPayload
 from app.enums import AccessLevel, Priority, RequestStatus, Role, TaskStatus
 from app.intake import TriageError, assign_client
-from app.models import Client, Task, TaskEdge, TeamMember
+from app.models import (
+    AuditEvent,
+    Client,
+    Task,
+    TaskAttachment,
+    TaskComment,
+    TaskEdge,
+    TeamMember,
+)
 from app.models import Request as WorkRequest
 from app.state_machine import (
     ALLOWED_TRANSITIONS,
@@ -32,6 +44,7 @@ from app.state_machine import (
     replace_draft,
     transition_status,
 )
+from app.storage import Storage
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 BLANK_ROWS = 3
@@ -75,6 +88,20 @@ def can_manage_request(m: TeamMember, client: Client | None) -> bool:
 
 def can_change_task(m: TeamMember, task: Task, client: Client | None) -> bool:
     return task.assignee_id == m.id or can_manage_request(m, client)
+
+
+def can_view_task(m: TeamMember, task: Task, client: Client | None) -> bool:
+    """Assignee, or any AM/admin (AMs may look across clients but only act on their own)."""
+    return can_change_task(m, task, client) or m.access_level != AccessLevel.MEMBER
+
+
+def actor_label(actor: str, names: dict[int, str]) -> str:
+    kind, _, ident = actor.partition(":")
+    if kind == "member" and ident.isdigit():
+        return names.get(int(ident), f"member #{ident}")
+    labels = {"engine": "ATIOS (automatic)", "decompose": "ATIOS AI", "jira": "Jira",
+              "triage": "Triage"}
+    return labels.get(ident, ident or actor)
 
 
 # ---------------------------------------------------------------- draft form parsing
@@ -154,8 +181,11 @@ def format_errors(exc: Exception) -> list[str]:
 # ---------------------------------------------------------------- router
 
 
-def build_router(factory: sessionmaker[Session]) -> APIRouter:
+def build_router(
+    factory: sessionmaker[Session], storage: Storage, settings: Settings
+) -> APIRouter:
     router = APIRouter()
+    max_upload = settings.max_upload_mb * 1024 * 1024
 
     def member(request: Request) -> TeamMember:
         mid = request.session.get(SESSION_KEY)
@@ -231,16 +261,20 @@ def build_router(factory: sessionmaker[Session]) -> APIRouter:
 
     # ------------------------------------------------------------ task detail + transitions
 
+    def load_task(s: Session, task_id: int, m: TeamMember) -> tuple[Task, WorkRequest, Client | None]:
+        task = s.get(Task, task_id)
+        if task is None:
+            raise HTTPException(404, "task not found")
+        req = s.get(WorkRequest, task.request_id)
+        client = s.get(Client, req.client_id) if req.client_id else None
+        if not can_view_task(m, task, client):
+            raise HTTPException(403, "not your task")
+        return task, req, client
+
     @router.get("/tasks/{task_id}", response_class=HTMLResponse)
     def task_detail(request: Request, task_id: int, m: TeamMember = Depends(member)):
         with factory() as s:
-            task = s.get(Task, task_id)
-            if task is None:
-                raise HTTPException(404, "task not found")
-            req = s.get(WorkRequest, task.request_id)
-            client = s.get(Client, req.client_id) if req.client_id else None
-            if not (can_change_task(m, task, client) or m.access_level != AccessLevel.MEMBER):
-                raise HTTPException(403, "not your task")
+            task, req, client = load_task(s, task_id, m)
             parents = s.execute(
                 select(Task).join(TaskEdge, TaskEdge.parent_id == Task.id)
                 .where(TaskEdge.child_id == task.id).order_by(Task.id)
@@ -256,9 +290,71 @@ def build_router(factory: sessionmaker[Session]) -> APIRouter:
                 actions = [(st.value, ACTION_LABELS[st]) for st in
                            (TaskStatus.IN_PROGRESS, TaskStatus.IN_REVIEW, TaskStatus.DONE,
                             TaskStatus.READY) if st in allowed]
+            comments = s.execute(
+                select(TaskComment, TeamMember)
+                .join(TeamMember, TaskComment.author_id == TeamMember.id)
+                .where(TaskComment.task_id == task.id).order_by(TaskComment.id)
+            ).all()
+            files = s.scalars(select(TaskAttachment).where(TaskAttachment.task_id == task.id)
+                              .order_by(TaskAttachment.id)).all()
+            history = s.scalars(select(AuditEvent).where(
+                AuditEvent.entity_type == "task", AuditEvent.entity_id == task.id
+            ).order_by(AuditEvent.id)).all()
+            names = dict(s.execute(select(TeamMember.id, TeamMember.name)).all())
         return render(request, "task.html", {
             "me": m, "task": task, "req": req, "client": client, "parents": parents,
             "children": children, "assignee": assignee, "actions": actions,
+            "comments": comments, "files": files, "history": history,
+            "actor_name": lambda a: actor_label(a, names),
+            "can_upload": can_change_task(m, task, client),
+            "max_upload_mb": settings.max_upload_mb,
+        })
+
+    @router.post("/tasks/{task_id}/comments", dependencies=[Depends(check_csrf)])
+    def add_comment(task_id: int, body: str = Form(...), m: TeamMember = Depends(member)):
+        text = body.strip()
+        if not text:
+            raise HTTPException(400, "comment is empty")
+        with factory.begin() as s:
+            load_task(s, task_id, m)
+            s.add(TaskComment(task_id=task_id, author_id=m.id, body=text[:10_000]))
+        return RedirectResponse(f"/tasks/{task_id}#comments", status_code=303)
+
+    @router.post("/tasks/{task_id}/attachments", dependencies=[Depends(check_csrf)])
+    async def upload(task_id: int, file: UploadFile, m: TeamMember = Depends(member)):
+        data = await file.read(max_upload + 1)
+        if len(data) > max_upload:
+            raise HTTPException(413, f"file is larger than {settings.max_upload_mb} MB")
+        if not data:
+            raise HTTPException(400, "file is empty")
+        name = Path(file.filename or "file").name[:255] or "file"
+        ctype = (file.content_type or "application/octet-stream")[:127]
+        with factory.begin() as s:
+            task, _, client = load_task(s, task_id, m)
+            if not can_change_task(m, task, client):
+                raise HTTPException(403, "only the assignee, the client's AM or an admin can "
+                                         "upload files")
+            key = storage.put(data, ctype)
+            s.add(TaskAttachment(task_id=task_id, uploaded_by=m.id, original_name=name,
+                                 content_type=ctype, size_bytes=len(data), storage_key=key))
+            audit.record(s, member_actor(m.id), "task", task_id, "file_attached", name=name)
+        return RedirectResponse(f"/tasks/{task_id}#files", status_code=303)
+
+    @router.get("/attachments/{attachment_id}")
+    def download(attachment_id: int, m: TeamMember = Depends(member)):
+        with factory() as s:
+            att = s.get(TaskAttachment, attachment_id)
+            if att is None:
+                raise HTTPException(404, "file not found")
+            load_task(s, att.task_id, m)  # same visibility rule as the task itself
+        data = storage.get(att.storage_key)
+        ascii_name = att.original_name.encode("ascii", "replace").decode().replace('"', "")
+        return Response(data, media_type="application/octet-stream", headers={
+            # Always download, never render inline: an uploaded HTML/SVG can't run script here.
+            "Content-Disposition": f'attachment; filename="{ascii_name}"; '
+                                   f"filename*=UTF-8''{quote(att.original_name)}",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
         })
 
     @router.post("/tasks/{task_id}/status", dependencies=[Depends(check_csrf)])
@@ -278,7 +374,7 @@ def build_router(factory: sessionmaker[Session]) -> APIRouter:
                 raise HTTPException(403, "only the assignee, the client's AM or an admin can "
                                          "change this task")
             try:
-                transition_status(s, task_id, target)
+                transition_status(s, task_id, target, actor=member_actor(m.id))
             except InvalidTransition as exc:
                 raise HTTPException(409, str(exc)) from exc
         return RedirectResponse(f"/tasks/{task_id}", status_code=303)
@@ -331,11 +427,11 @@ def build_router(factory: sessionmaker[Session]) -> APIRouter:
                 payload = DispatchPayload.model_validate(
                     payload_from_rows(rid, summary, priority, rows))
                 if req.status == RequestStatus.DRAFTED:
-                    replace_draft(s, payload)
+                    replace_draft(s, payload, actor=member_actor(m.id))
                 else:  # manual breakdown of a FAILED (or matched RECEIVED) request
                     if req.client_id is None:
                         raise InvalidRequestState("set the client first")
-                    create_draft(s, payload)
+                    create_draft(s, payload, actor=member_actor(m.id))
                 s.commit()
             except (ValidationError, ValueError, InvalidRequestState) as exc:
                 s.rollback()
@@ -349,7 +445,7 @@ def build_router(factory: sessionmaker[Session]) -> APIRouter:
         with factory.begin() as s:
             load_request(s, rid, m)
             try:
-                dispatch_request(s, rid)
+                dispatch_request(s, rid, actor=member_actor(m.id))
             except InvalidRequestState as exc:
                 raise HTTPException(409, str(exc)) from exc
         return RedirectResponse(f"/requests/{rid}", status_code=303)
@@ -359,7 +455,7 @@ def build_router(factory: sessionmaker[Session]) -> APIRouter:
         with factory.begin() as s:
             load_request(s, rid, m)
             try:
-                reject_draft(s, rid, reason.strip() or None)
+                reject_draft(s, rid, reason.strip() or None, actor=member_actor(m.id))
             except InvalidRequestState as exc:
                 raise HTTPException(409, str(exc)) from exc
         return RedirectResponse(f"/requests/{rid}", status_code=303)
@@ -371,7 +467,8 @@ def build_router(factory: sessionmaker[Session]) -> APIRouter:
             raise HTTPException(403, "only admins can triage unmatched requests")
         with factory.begin() as s:
             try:
-                assign_client(s, rid, client_id, remember_sender == "on")
+                assign_client(s, rid, client_id, remember_sender == "on",
+                              actor=member_actor(m.id))
             except TriageError as exc:
                 raise HTTPException(409, str(exc)) from exc
         return RedirectResponse(f"/requests/{rid}", status_code=303)

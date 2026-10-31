@@ -17,6 +17,7 @@ from app.auth import build_router, current_member_dependency
 from app.config import Settings, get_settings
 from app.db import make_engine
 from app.models import TeamMember
+from app.storage import make_storage
 
 
 def resolve_secret(settings: Settings) -> str:
@@ -43,7 +44,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_age=60 * 60 * 12,
     )
     app.include_router(build_router(settings, factory))
-    app.include_router(web.build_router(factory))
+    app.include_router(web.build_router(factory, make_storage(settings), settings))
     mount_admin(app, engine, factory, secret)
 
     @app.exception_handler(web.NeedsLogin)

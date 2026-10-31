@@ -18,6 +18,13 @@ class Settings(BaseSettings):
     # Where alerts go when no person can be resolved (e.g. request from unknown sender).
     slack_triage_channel: str = ""
 
+    # Gmail intake: either an OAuth token file for one mailbox, or a service account with
+    # domain-wide delegation impersonating GMAIL_MAILBOX.
+    gmail_token_file: str = ""
+    gmail_service_account_file: str = ""
+    gmail_mailbox: str = ""
+    gmail_poll_seconds: float = 60.0
+
     outbox_max_attempts: int = 8
     outbox_backoff_base_seconds: int = 30
     outbox_backoff_max_seconds: int = 3600

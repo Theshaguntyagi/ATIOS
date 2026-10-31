@@ -1,0 +1,143 @@
+{
+  "$defs": {
+    "Priority": {
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "urgent"
+      ],
+      "title": "Priority",
+      "type": "string"
+    },
+    "Role": {
+      "enum": [
+        "copywriter",
+        "designer",
+        "developer",
+        "qa",
+        "account_manager"
+      ],
+      "title": "Role",
+      "type": "string"
+    },
+    "TaskSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "temp_id": {
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "title": "Temp Id",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/Role"
+        },
+        "deliverable_template": {
+          "anyOf": [
+            {
+              "maxLength": 100,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Deliverable Template"
+        },
+        "assignee_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Assignee Id"
+        },
+        "estimated_hours": {
+          "anyOf": [
+            {
+              "maximum": 1000.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Estimated Hours"
+        },
+        "requires_jira": {
+          "default": false,
+          "title": "Requires Jira",
+          "type": "boolean"
+        },
+        "depends_on": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Depends On",
+          "type": "array"
+        }
+      },
+      "required": [
+        "temp_id",
+        "title",
+        "role"
+      ],
+      "title": "TaskSpec",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A validated task graph for one request. Guaranteed acyclic with no dangling deps.",
+  "properties": {
+    "request_id": {
+      "title": "Request Id",
+      "type": "integer"
+    },
+    "summary": {
+      "minLength": 1,
+      "title": "Summary",
+      "type": "string"
+    },
+    "priority": {
+      "$ref": "#/$defs/Priority"
+    },
+    "tasks": {
+      "items": {
+        "$ref": "#/$defs/TaskSpec"
+      },
+      "maxItems": 50,
+      "minItems": 1,
+      "title": "Tasks",
+      "type": "array"
+    }
+  },
+  "required": [
+    "request_id",
+    "summary",
+    "priority",
+    "tasks"
+  ],
+  "title": "DispatchPayload",
+  "type": "object"
+}

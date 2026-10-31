@@ -1,0 +1,144 @@
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, ClassVar
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from app.enums import Priority, RequestStatus, Role, Source, TaskStatus
+
+
+def _pg_enum(enum_cls: type, name: str) -> Enum:
+    return Enum(enum_cls, name=name, values_callable=lambda e: [m.value for m in e])
+
+
+class Base(DeclarativeBase):
+    type_annotation_map: ClassVar[dict[Any, Any]] = {dict[str, Any]: JSONB}
+
+
+class Client(Base):
+    __tablename__ = "clients"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), unique=True)
+    jira_sync_enabled: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    jira_project_key: Mapped[str | None] = mapped_column(String(32))
+    playbook: Mapped[dict[str, Any]] = mapped_column(server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ClientContact(Base):
+    """Sender identities used to match an inbound message to a client."""
+
+    __tablename__ = "client_contacts"
+    __table_args__ = (UniqueConstraint("channel", "identity", name="uq_contact_identity"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    client_id: Mapped[int] = mapped_column(ForeignKey("clients.id", ondelete="CASCADE"), index=True)
+    channel: Mapped[Source] = mapped_column(_pg_enum(Source, "source"))
+    identity: Mapped[str] = mapped_column(String(320))  # lowercased email or phone
+
+
+class TeamMember(Base):
+    __tablename__ = "team_members"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    role: Mapped[Role] = mapped_column(_pg_enum(Role, "role"))
+    slack_user_id: Mapped[str | None] = mapped_column(String(32))
+    weekly_capacity_hours: Mapped[Decimal] = mapped_column(Numeric(5, 1), server_default="40")
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default="true")
+
+
+class Request(Base):
+    """One inbound client request (email thread, meeting, message)."""
+
+    __tablename__ = "requests"
+    __table_args__ = (UniqueConstraint("source", "external_id", name="uq_request_source_external"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id"), index=True)
+    source: Mapped[Source] = mapped_column(_pg_enum(Source, "source"))
+    external_id: Mapped[str] = mapped_column(String(255))  # idempotency key
+    status: Mapped[RequestStatus] = mapped_column(
+        _pg_enum(RequestStatus, "request_status"), server_default=RequestStatus.RECEIVED.value
+    )
+    summary: Mapped[str | None] = mapped_column(Text)
+    priority: Mapped[Priority | None] = mapped_column(_pg_enum(Priority, "priority"))
+    raw_payload: Mapped[dict[str, Any]] = mapped_column(server_default="{}")
+    failure_reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Task(Base):
+    __tablename__ = "tasks"
+    __table_args__ = (
+        CheckConstraint("remaining_parents >= 0", name="ck_tasks_remaining_parents_nonneg"),
+        UniqueConstraint("request_id", "temp_id", name="uq_task_request_temp"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[int] = mapped_column(
+        ForeignKey("requests.id", ondelete="CASCADE"), index=True
+    )
+    temp_id: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(300))
+    description: Mapped[str] = mapped_column(Text, server_default="")
+    role: Mapped[Role] = mapped_column(_pg_enum(Role, "role"))
+    deliverable_template: Mapped[str | None] = mapped_column(String(100))
+    assignee_id: Mapped[int | None] = mapped_column(ForeignKey("team_members.id"), index=True)
+    estimated_hours: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
+    requires_jira: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    jira_key: Mapped[str | None] = mapped_column(String(32), unique=True)
+    status: Mapped[TaskStatus] = mapped_column(
+        _pg_enum(TaskStatus, "task_status"), server_default=TaskStatus.DRAFT.value, index=True
+    )
+    # Count of parents not yet Done. Changed only by app.state_machine.
+    remaining_parents: Mapped[int] = mapped_column(Integer, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class TaskEdge(Base):
+    """parent must be Done before child becomes Ready."""
+
+    __tablename__ = "task_edges"
+    __table_args__ = (CheckConstraint("parent_id <> child_id", name="ck_task_edges_no_self"),)
+
+    parent_id: Mapped[int] = mapped_column(
+        ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True
+    )
+    child_id: Mapped[int] = mapped_column(
+        ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+
+
+class OutboxEvent(Base):
+    """Side effects (Slack, Jira, email), written in the same transaction as the state change."""
+
+    __tablename__ = "outbox"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    event_type: Mapped[str] = mapped_column(String(64), index=True)
+    payload: Mapped[dict[str, Any]] = mapped_column()
+    attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)

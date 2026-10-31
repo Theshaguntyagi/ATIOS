@@ -24,6 +24,13 @@ addopts = "-q"
 line-length = 100
 target-version = "py312"
 
+[tool.ruff.lint]
+# Pinned explicitly so a ruff upgrade doesn't change what CI enforces.
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "RUF", "BLE"]
+
+[tool.ruff.lint.per-file-ignores]
+"migrations/versions/*" = ["E501"]
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",

@@ -73,7 +73,7 @@ def find_cycle(deps: dict[str, list[str]]) -> list[str] | None:
         stack.append(node)
         for nxt in deps.get(node, []):
             if color.get(nxt) == GREY:
-                return stack[stack.index(nxt):] + [nxt]
+                return [*stack[stack.index(nxt) :], nxt]
             if color.get(nxt) == WHITE:
                 found = visit(nxt)
                 if found:

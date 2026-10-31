@@ -89,6 +89,11 @@ class Task(Base):
     __tablename__ = "tasks"
     __table_args__ = (
         CheckConstraint("remaining_parents >= 0", name="ck_tasks_remaining_parents_nonneg"),
+        # Ready means every parent is Done. (No mirror check for Blocked: _release_children
+        # flushes the decrement before flipping status, and CHECKs can't be deferred.)
+        CheckConstraint(
+            "status <> 'ready' OR remaining_parents = 0", name="ck_tasks_ready_has_no_open_parents"
+        ),
         UniqueConstraint("request_id", "temp_id", name="uq_task_request_temp"),
     )
 

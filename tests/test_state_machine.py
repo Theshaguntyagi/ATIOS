@@ -179,6 +179,27 @@ def test_reopen_alerts_started_child_without_moving_it(factory, seed):
     assert (b.status, b.remaining_parents) == (S.IN_PROGRESS, 0)
 
 
+def test_unstarting_child_of_reopened_parent_blocks_it(factory, seed):
+    ids = draft_and_dispatch(factory, seed["request"], {"a": [], "b": ["a"]})
+    move(factory, ids["a"], S.IN_PROGRESS, S.DONE)
+    move(factory, ids["b"], S.IN_PROGRESS)
+    move(factory, ids["a"], S.IN_PROGRESS)  # reopen while b is being worked
+    move(factory, ids["b"], S.READY)  # specialist un-starts b
+    b = task(factory, ids["b"])
+    assert (b.status, b.remaining_parents) == (S.BLOCKED, 1)
+    move(factory, ids["a"], S.DONE)
+    assert task(factory, ids["b"]).status == S.READY
+
+
+def test_db_rejects_ready_with_open_parents(factory, seed):
+    from sqlalchemy.exc import IntegrityError
+
+    ids = draft_and_dispatch(factory, seed["request"], {"a": [], "b": ["a"]})
+    with pytest.raises(IntegrityError), factory.begin() as s:
+        s.get(Task, ids["b"]).status = S.READY  # bypassing the state machine
+        s.flush()
+
+
 # ---------------------------------------------------------------- outbox atomicity
 
 

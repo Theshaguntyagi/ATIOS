@@ -132,6 +132,9 @@ def transition_status(session: Session, task_id: int, to_status: TaskStatus) -> 
     if to_status not in ALLOWED_TRANSITIONS[from_status]:
         raise InvalidTransition(f"task {task_id}: {from_status} -> {to_status} not allowed")
 
+    if to_status == S.READY and task.remaining_parents > 0:
+        # "Un-starting" a task whose parent was reopened meanwhile: it must wait again.
+        to_status = S.BLOCKED
     _set_status(session, task, to_status)
     if to_status == S.DONE:
         _release_children(session, task)

@@ -22,6 +22,11 @@ Later: Jinja + HTMX UI, SQLAdmin for setup data, Slack Bolt, S3, LLM via Bifrost
   locked (`SELECT ... FOR UPDATE`, children locked in ascending id order to avoid deadlocks).
   Edges live in `task_edges`. Never compute "all parents done" by reading sibling rows.
 - Reopen (Done -> In Progress) must re-increment children and re-block Ready children.
+  A task is never Ready while `remaining_parents > 0` (enforced by a DB CHECK too).
+- AM edits to a staged draft (add/remove tasks or dependencies) must go through state_machine
+  functions that recompute `remaining_parents` and re-run `find_cycle` on the stored edges.
+  Never edit draft tasks/edges directly from a route.
+- Alembic autogenerate misses CHECK constraints: write those migrations by hand.
 - Side effects (Slack, Jira, email) go through the `outbox` table. Never call external APIs inside
   a status transaction.
 - The LLM picks role + deliverable template only; code assigns the person from roster/capacity.

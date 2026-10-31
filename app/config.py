@@ -10,6 +10,17 @@ class Settings(BaseSettings):
     test_database_url: str = "postgresql+psycopg://atios:atios@localhost:5433/atios_test"
     redis_url: str = "redis://localhost:6379/0"
 
+    # "dev" or "prod". In prod, SECRET_KEY is required and dev login is impossible.
+    env: str = "dev"
+    secret_key: str = ""
+    # Local-only shortcut: /auth/dev-login?email=... Off unless explicitly enabled.
+    dev_login: bool = False
+
+    # Google sign-in. Redirect URI to register: {BASE_URL}/auth/callback
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_workspace_domain: str = ""  # e.g. envigo.co.in; tokens from other domains rejected
+
     # Public URL of the app, used in links inside Slack messages.
     base_url: str = "http://localhost:8000"
 

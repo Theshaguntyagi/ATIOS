@@ -14,6 +14,17 @@ Later: Jinja + HTMX UI, SQLAdmin for setup data, Slack Bolt, S3, LLM via Bifrost
 - Tests (need compose Postgres): `uv run pytest`
 - Lint: `uv run ruff check .`
 - Re-export frozen contract after changing app/contracts.py: `uv run python -m app.contracts`
+- Web app: `uv run uvicorn app.main:app --reload` (admin at /admin, dev login at
+  /auth/dev-login?email=... when DEV_LOGIN=true)
+- Outbox worker (Slack): `uv run python -m app.worker`
+- Gmail poller: `uv run python -m app.gmail`
+
+## Layout
+- `app/state_machine.py` task lifecycle (only status writer) · `app/contracts.py` frozen payload
+- `app/outbox.py` enqueue · `app/worker.py` delivery · `app/notify.py` Slack behind an interface
+- `app/intake.py` ingest + client matching · `app/gmail.py` Gmail parsing/poller/client
+- `app/auth.py` Google sign-in (domain + roster) · `app/admin.py` SQLAdmin (setup data only)
+- External services are behind Protocols with fakes in tests (Notifier, GmailClient).
 
 ## Rules (non-negotiable)
 - `app/state_machine.py::transition_status` is the ONLY code that writes `tasks.status`.
@@ -36,4 +47,6 @@ Later: Jinja + HTMX UI, SQLAdmin for setup data, Slack Bolt, S3, LLM via Bifrost
 - `app/contracts.py` (DispatchPayload) is the frozen contract between intake and engine.
   Changing it requires agreement from both developers.
 - Postgres only. No SQLite in tests: locking behavior must be real.
+- Admin panel: requests, tasks, edges and outbox stay read-only (state machine bypass).
+- Login requires Google `hd` == workspace domain, verified email, AND an active roster row.
 - Only permissively licensed deps (MIT/BSD/Apache). No secrets in the repo.

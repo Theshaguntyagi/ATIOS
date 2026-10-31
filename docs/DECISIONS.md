@@ -27,7 +27,16 @@ Scope is frozen. New requests go to sprint 2.
 | 12–13 | Together: end-to-end test, deploy | |
 | 14–15 | Together: onboard 1 AM + 2–3 specialists | |
 
-(The schema, state machine and outbox foundation were scaffolded on day 0.)
+**Already built on day 0–1 (don't duplicate):** schema, state machine, outbox + Slack worker,
+Gmail intake, Google login + roles, SQLAdmin, LLM decomposition, approval screen, My Tasks,
+task detail, exception queue + triage.
+
+**Remaining split:**
+| Shagun | Prasad |
+|---|---|
+| Eval on 30 real emails, prompt tuning, Fireflies | Jira outbound (idempotent) + inbound webhooks with worklog deltas |
+| Attachments (S3 behind a storage interface) | Interactive Slack approval modal, audit log, comments |
+| Together: deploy (EC2 + Docker Compose), pilot onboarding | |
 
 ## 4. Frozen contract
 `app/contracts.py::DispatchPayload` is the validated task graph handed from intake/AI to the
@@ -60,6 +69,12 @@ engine. JSON schema: `docs/dispatch_payload.schema.json`. Changes need both deve
   `failed` after 8 attempts. Undeliverable by design (no recipient, no Slack ID) -> `skipped`.
 - Recipients are resolved at send time: assignee -> client's AM -> triage channel.
 - No Redis queue for the pilot: the worker polls Postgres (`python -m app.worker`).
+- **LLM:** never sees or picks people (code assigns least-loaded member per role). The client
+  email is untrusted data in a delimited user message; no tools. Up to 3 attempts with the
+  validation error fed back; then FAILED + AM alert. Gateway errors leave it RECEIVED.
+  The sender address is not sent to the LLM; the body still is (signatures may contain names).
+- **AM draft edits** replace the whole draft graph via `replace_draft` (revalidated contract).
+- **UI:** server-rendered Jinja forms, no JS build. Session CSRF token on every POST.
 - Dependency licenses: Authlib (BSD), SQLAdmin (BSD), itsdangerous (BSD), slack_sdk (MIT),
   google-api-python-client / google-auth (Apache-2.0), FastAPI (MIT), SQLAlchemy (MIT),
   psycopg (LGPL-3.0, used unmodified as a library), Alembic (MIT), Pydantic (MIT).

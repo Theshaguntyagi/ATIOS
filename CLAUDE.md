@@ -18,12 +18,19 @@ Later: Jinja + HTMX UI, SQLAdmin for setup data, Slack Bolt, S3, LLM via Bifrost
   /auth/dev-login?email=... when DEV_LOGIN=true)
 - Outbox worker (Slack): `uv run python -m app.worker`
 - Gmail poller: `uv run python -m app.gmail`
+- LLM decomposition worker: `uv run python -m app.decompose`
+- Demo data (no credentials needed): `uv run python -m scripts.seed_demo`, then
+  `/auth/dev-login?email=amy@demo.local` (AM), `cy@demo.local`, `dee@demo.local`, ...
 
 ## Layout
 - `app/state_machine.py` task lifecycle (only status writer) · `app/contracts.py` frozen payload
 - `app/outbox.py` enqueue · `app/worker.py` delivery · `app/notify.py` Slack behind an interface
 - `app/intake.py` ingest + client matching · `app/gmail.py` Gmail parsing/poller/client
 - `app/auth.py` Google sign-in (domain + roster) · `app/admin.py` SQLAdmin (setup data only)
+- `app/decompose.py` LLM -> validated draft · `app/web.py` + `app/templates/` screens
+  (URLs /tasks/{id} and /requests/{id} are linked from Slack: keep them stable)
+- Permissions: request actions = client's AM or admin; task actions = assignee, client's AM
+  or admin. Every POST checks the session CSRF token.
 - External services are behind Protocols with fakes in tests (Notifier, GmailClient).
 
 ## Rules (non-negotiable)

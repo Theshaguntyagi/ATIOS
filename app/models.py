@@ -9,17 +9,27 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from app.enums import Priority, RequestStatus, Role, Source, TaskStatus
+from app.enums import (
+    AccessLevel,
+    OutboxStatus,
+    Priority,
+    RequestStatus,
+    Role,
+    Source,
+    TaskStatus,
+)
 
 
 def _pg_enum(enum_cls: type, name: str) -> Enum:
@@ -37,6 +47,8 @@ class Client(Base):
     name: Mapped[str] = mapped_column(String(200), unique=True)
     jira_sync_enabled: Mapped[bool] = mapped_column(Boolean, server_default="false")
     jira_project_key: Mapped[str | None] = mapped_column(String(32))
+    # Receives draft-ready alerts and alerts for unassigned tasks.
+    account_manager_id: Mapped[int | None] = mapped_column(ForeignKey("team_members.id"))
     playbook: Mapped[dict[str, Any]] = mapped_column(server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -50,7 +62,8 @@ class ClientContact(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     client_id: Mapped[int] = mapped_column(ForeignKey("clients.id", ondelete="CASCADE"), index=True)
     channel: Mapped[Source] = mapped_column(_pg_enum(Source, "source"))
-    identity: Mapped[str] = mapped_column(String(320))  # lowercased email or phone
+    # Lowercased exact email ("jo@acme.com"), whole domain ("@acme.com"), or phone.
+    identity: Mapped[str] = mapped_column(String(320))
 
 
 class TeamMember(Base):
@@ -60,6 +73,9 @@ class TeamMember(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True)
     name: Mapped[str] = mapped_column(String(200))
     role: Mapped[Role] = mapped_column(_pg_enum(Role, "role"))
+    access_level: Mapped[AccessLevel] = mapped_column(
+        _pg_enum(AccessLevel, "access_level"), server_default=AccessLevel.MEMBER.value
+    )
     slack_user_id: Mapped[str | None] = mapped_column(String(32))
     weekly_capacity_hours: Mapped[Decimal] = mapped_column(Numeric(5, 1), server_default="40")
     is_active: Mapped[bool] = mapped_column(Boolean, server_default="true")
@@ -139,11 +155,24 @@ class OutboxEvent(Base):
     """Side effects (Slack, Jira, email), written in the same transaction as the state change."""
 
     __tablename__ = "outbox"
+    __table_args__ = (
+        Index(
+            "ix_outbox_pending_due",
+            "next_attempt_at",
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     event_type: Mapped[str] = mapped_column(String(64), index=True)
     payload: Mapped[dict[str, Any]] = mapped_column()
+    status: Mapped[OutboxStatus] = mapped_column(
+        _pg_enum(OutboxStatus, "outbox_status"), server_default=OutboxStatus.PENDING.value
+    )
     attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
     last_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

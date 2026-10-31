@@ -10,6 +10,19 @@ class Settings(BaseSettings):
     test_database_url: str = "postgresql+psycopg://atios:atios@localhost:5433/atios_test"
     redis_url: str = "redis://localhost:6379/0"
 
+    # Public URL of the app, used in links inside Slack messages.
+    base_url: str = "http://localhost:8000"
+
+    # Slack. Empty token -> worker refuses to start (use the fake notifier in tests).
+    slack_bot_token: str = ""
+    # Where alerts go when no person can be resolved (e.g. request from unknown sender).
+    slack_triage_channel: str = ""
+
+    outbox_max_attempts: int = 8
+    outbox_backoff_base_seconds: int = 30
+    outbox_backoff_max_seconds: int = 3600
+    outbox_poll_seconds: float = 2.0
+
 
 @lru_cache
 def get_settings() -> Settings:

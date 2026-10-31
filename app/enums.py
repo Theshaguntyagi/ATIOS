@@ -33,6 +33,19 @@ class RequestStatus(StrEnum):
     FAILED = "failed"  # decomposition failed; in exception queue
 
 
+class AccessLevel(StrEnum):
+    ADMIN = "admin"  # setup data, everything
+    AM = "am"  # approves drafts for their clients
+    MEMBER = "member"  # specialists: work their own queue
+
+
+class OutboxStatus(StrEnum):
+    PENDING = "pending"
+    SENT = "sent"
+    FAILED = "failed"  # gave up after max attempts (dead-letter)
+    SKIPPED = "skipped"  # undeliverable by design (e.g. no Slack ID); not retried
+
+
 class Source(StrEnum):
     GMAIL = "gmail"
     FIREFLIES = "fireflies"

@@ -53,6 +53,17 @@ engine. JSON schema: `docs/dispatch_payload.schema.json`. Changes need both deve
 12. **Client data to LLM:** strip unneeded PII, log IDs only, check client DPAs.
 13. **Status enum missing "In Review"** in PRD code. Fixed: included.
 
-## 6. Pilot success metric
+## 6. Delivery and runtime decisions
+- **Outbox is at-least-once.** One event per transaction, claimed with `FOR UPDATE SKIP LOCKED`.
+  A crash after Slack accepts a message but before commit resends it. Acceptable for alerts.
+- Failures retry with exponential backoff (30s doubling, capped at 1h), dead-lettered as
+  `failed` after 8 attempts. Undeliverable by design (no recipient, no Slack ID) -> `skipped`.
+- Recipients are resolved at send time: assignee -> client's AM -> triage channel.
+- No Redis queue for the pilot: the worker polls Postgres (`python -m app.worker`).
+- Dependency licenses: Authlib (BSD), SQLAdmin (BSD), itsdangerous (BSD), slack_sdk (MIT),
+  google-api-python-client / google-auth (Apache-2.0), FastAPI (MIT), SQLAlchemy (MIT),
+  psycopg (LGPL-3.0, used unmodified as a library), Alembic (MIT), Pydantic (MIT).
+
+## 7. Pilot success metric
 At least 60% of drafts approved with zero or minor edits; AM minutes per request measured
 before vs after.

@@ -121,10 +121,15 @@ def build_router(
     limiter = RateLimiter(settings.webhook_rate_per_minute)
 
     def guard(source: str, secret: str) -> None:
-        if not limiter.allow(source):
-            raise HTTPException(429, "rate limited")
         if not secret:
             raise HTTPException(503, f"{source} webhook is not configured")
+
+    def bad_signature(source: str) -> HTTPException:
+        # Only failed verifications count toward the limit, so unsigned spam can't use up
+        # the quota and get genuine (signed) deliveries rejected.
+        if not limiter.allow(f"{source}:bad"):
+            return HTTPException(429, "too many invalid requests")
+        return HTTPException(401, "bad signature")
 
     @router.post("/webhooks/jira")
     async def jira_webhook(request: Request) -> dict[str, str]:
@@ -132,7 +137,7 @@ def build_router(
         body = await request.body()
         if not verify_hub_signature(settings.jira_webhook_secret, body,
                                     request.headers.get("x-hub-signature")):
-            raise HTTPException(401, "bad signature")
+            raise bad_signature("jira")
         delivery = request.headers.get("x-atlassian-webhook-identifier") or \
             hashlib.sha256(body).hexdigest()
         payload = json.loads(body or b"{}")
@@ -149,7 +154,7 @@ def build_router(
         body = await request.body()
         if not verify_hub_signature(settings.fireflies_webhook_secret, body,
                                     request.headers.get("x-hub-signature")):
-            raise HTTPException(401, "bad signature")
+            raise bad_signature("fireflies")
         mid = fireflies.meeting_id_from_webhook(json.loads(body or b"{}"))
         if mid is None:
             return {"result": "ignored"}
@@ -167,7 +172,7 @@ def build_router(
         url = settings.base_url.rstrip("/") + "/webhooks/twilio"
         if not verify_twilio_signature(settings.twilio_auth_token, url, form,
                                        request.headers.get("x-twilio-signature")):
-            raise HTTPException(401, "bad signature")
+            raise bad_signature("twilio")
         try:
             with factory.begin() as s:
                 whatsapp.ingest_twilio(s, form)
@@ -183,7 +188,7 @@ def build_router(
         if not verify_slack_signature(settings.slack_signing_secret,
                                       request.headers.get("x-slack-request-timestamp"), body,
                                       request.headers.get("x-slack-signature")):
-            raise HTTPException(401, "bad signature")
+            raise bad_signature("slack")
         form = await request.form()
         payload = json.loads(str(form.get("payload", "{}")))
         action = next((a for a in payload.get("actions", [])

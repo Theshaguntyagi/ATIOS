@@ -267,6 +267,39 @@ def test_worklog_deltas_never_double_count(factory, jw):
     assert total() == 600
 
 
+def test_status_of_jira_linked_task_can_only_change_in_jira(factory, jw):
+    link(factory, jw["dev"], "DEV-1", "10001")
+    c = app_client()
+    c.get("/auth/dev-login", params={"email": f"dev@{DOMAIN}"})
+    page = c.get(f"/tasks/{jw['dev']}").text
+    assert "Change its status in Jira" in page and "Start / resume" not in page
+    import re as _re
+
+    token = _re.search(r'<meta name="csrf" content="([^"]+)">', page).group(1)
+    r = c.post(f"/tasks/{jw['dev']}/status", data={"csrf": token, "to": "in_progress"})
+    assert r.status_code == 409 and "Jira" in r.text
+    assert task(factory, jw["dev"]).status == S.READY
+
+
+def test_invalid_signatures_are_rate_limited_but_valid_ones_are_not(factory, jw):
+    link(factory, jw["dev"], "DEV-1", "10001")
+    c = app_client(webhook_rate_per_minute=2)
+    codes = [post_jira(c, issue_event("DEV-1", "new"), delivery=f"bad{i}", secret="x").status_code
+             for i in range(3)]
+    assert codes == [401, 401, 429]
+    # genuine deliveries still go through while the spam is being throttled
+    assert post_jira(c, issue_event("DEV-1", "indeterminate"), delivery="good").status_code == 200
+
+
+def test_whatsapp_contact_normalized_in_admin_matches_inbound():
+    from app.admin import normalize_identity
+    from app.whatsapp import normalize_phone
+
+    assert normalize_identity("whatsapp", "+91 98765-43210") == normalize_phone(
+        "whatsapp:+919876543210") == "+919876543210"
+    assert normalize_identity("gmail", " Jo@Acme.COM ") == "jo@acme.com"
+
+
 # ---------------------------------------------------------------- Fireflies
 
 

@@ -86,6 +86,12 @@ engine. JSON schema: `docs/dispatch_payload.schema.json`. Changes need both deve
 - **Jira is one-way for status** (Jira -> ATIOS); ATIOS only creates issues. Jira jumps are
   applied by walking legal transitions (`system_transition`); a status ATIOS can't reach
   (task still Blocked) is audited and alerted to the AM, never forced.
+- Once a task has a Jira key, its status can only change in Jira (ATIOS buttons are hidden and
+  the route returns 409). Known gap: between "task Ready" and "issue linked" (seconds, while the
+  outbox creates the issue) an ATIOS click is still accepted.
+- Unverified until real credentials: Jira `/search/jql` (and its index delay, which could let a
+  retry create a duplicate), Fireflies V2 payload and GraphQL fields, gateway
+  `/audio/transcriptions`.
 - **Worklogs** are stored per Jira worklog id (update = replace, delete = remove), fixing the
   PRD double-count. Budget burn = Jira worklogs + hours logged on non-Jira tasks in ATIOS.
 - **Webhooks** verify raw-body signatures; unconfigured endpoints return 503; deliveries are

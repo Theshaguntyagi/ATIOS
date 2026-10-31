@@ -14,8 +14,17 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 from app.auth import SESSION_KEY, is_admin
+from app.enums import Source
 from app.models import Client, ClientContact, OutboxEvent, Task, TaskEdge, TeamMember
 from app.models import Request as WorkRequest
+from app.whatsapp import normalize_phone
+
+
+def normalize_identity(channel: str, identity: str) -> str:
+    """Store contacts in the same form inbound senders are matched in."""
+    if channel == Source.WHATSAPP.value:
+        return normalize_phone(identity)
+    return identity.strip().lower()
 
 
 class AdminAuth(AuthenticationBackend):
@@ -54,7 +63,8 @@ class ClientContactAdmin(ModelView, model=ClientContact):
     async def on_model_change(self, data: dict[str, Any], model: Any, is_created: bool,
                               request: Request) -> None:
         if data.get("identity"):
-            data["identity"] = data["identity"].strip().lower()
+            channel = str(getattr(data.get("channel"), "value", data.get("channel")) or "")
+            data["identity"] = normalize_identity(channel, data["identity"])
 
 
 class TeamMemberAdmin(ModelView, model=TeamMember):

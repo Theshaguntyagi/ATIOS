@@ -140,7 +140,8 @@ def test_retention_purges_only_old_closed_requests(factory, w):  # noqa: F811
         s.add_all([
             Request(source=Source.GMAIL, external_id="old-open", raw_payload={"body": "keep"}),
             Request(source=Source.GMAIL, external_id="old-rejected", status=RequestStatus.REJECTED,
-                    raw_payload={"body": "secret"}),
+                    raw_payload={"body": "secret", "from": "Jo <jo@x.com>",
+                                 "sender_email": "jo@x.com", "subject": "Hi"}),
         ])
         s.execute(update(Request).values(created_at=datetime.now(UTC) - timedelta(days=200)))
     with factory.begin() as s:
@@ -151,6 +152,8 @@ def test_retention_purges_only_old_closed_requests(factory, w):  # noqa: F811
         bodies = dict(s.execute(select(Request.external_id, Request.raw_payload)).all())
     assert bodies["old-open"]["body"] == "keep"
     assert bodies["old-rejected"]["body"] == "" and bodies["old-rejected"]["purged"] is True
+    assert "sender_email" not in bodies["old-rejected"] and "from" not in bodies["old-rejected"]
+    assert bodies["old-rejected"]["subject"] == "Hi"
 
 
 # ---------------------------------------------------------------- eval harness

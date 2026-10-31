@@ -13,7 +13,9 @@
   </div>
   {% if task.description %}<p>{{ task.description }}</p>{% endif %}
   <p class="muted">Request: {{ req.summary or '' }}</p>
-  {% if actions %}
+  {% if task.jira_key %}
+  <p class="muted">Tracked in Jira as <strong>{{ task.jira_key }}</strong>. Change its status in Jira; it syncs here automatically.</p>
+  {% elif actions %}
   <div class="row">
     {% for value, label in actions %}
     <form method="post" action="/tasks/{{ task.id }}/status">

@@ -39,6 +39,8 @@ def purge_closed_bodies(session: Session, days: int, now: datetime | None = None
     for req in reqs:
         raw = dict(req.raw_payload or {})
         raw.update(body="", purged=True, purged_at=(now or datetime.now(UTC)).isoformat())
+        for key in ("from", "sender_email"):  # sender identity goes too; subject stays
+            raw.pop(key, None)
         req.raw_payload = raw
         if req.llm_draft:
             req.llm_draft = {**req.llm_draft, "summary": ""}  # keep structure for metrics only

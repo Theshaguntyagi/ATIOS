@@ -424,6 +424,11 @@ def build_router(
             if not can_change_task(m, task, client):
                 raise HTTPException(403, "only the assignee, the client's AM or an admin can "
                                          "change this task")
+            if task.jira_key:
+                # Jira is the source of truth for linked tasks; an ATIOS-side change would be
+                # reverted by the next Jira webhook (and look like a reopen downstream).
+                raise HTTPException(409, f"Change status in Jira ({task.jira_key}); it syncs "
+                                         "here")
             try:
                 transition_status(s, task_id, target, actor=member_actor(m.id))
             except InvalidTransition as exc:

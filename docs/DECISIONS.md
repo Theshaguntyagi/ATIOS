@@ -1,0 +1,58 @@
+# ATIOS — Decisions Log
+
+## 1. Build approach
+- **Built from scratch.** Plane/OpenProject were evaluated; rejected to keep full IP ownership and
+  the option to commercialize. (Plane via API would have been ~2x faster; trade-off accepted.)
+- **Postgres, not MongoDB.** The core is a relational dependency graph with multi-row atomic
+  updates (status + children + outbox). Flexible data uses JSONB.
+- **Python end to end** (FastAPI), replacing the PRD's Fastify/BullMQ/Node gateway.
+
+## 2. Sprint 1 scope (15 days, 2 developers)
+In: Gmail label intake (polling), LLM decomposition + graph validation, exception queue, AM
+approval screen, state machine + unblock engine, My Tasks, task detail, attachments, Slack DMs,
+Jira sync, Fireflies, interactive Slack approval, audit log, comments, eval set.
+Deferred to sprint 2: WhatsApp/Whisper, budget burn + ops dashboard, Teams, Gmail Pub/Sub,
+prompt feedback/refresh jobs, formal PII policy.
+
+Scope is frozen. New requests go to sprint 2.
+
+## 3. Work split
+| Days | Shagun: intake + AI | Prasad: engine + UI + integrations |
+|---|---|---|
+| 1–2 | Gmail poller, dedup, client matching | Schema, Google login, roles, SQLAdmin |
+| 3–5 | LLM decomposition, graph validation, exception queue | State machine, unblock engine, outbox |
+| 6–7 | Fireflies ingestion | Approval screen, My Tasks, task detail, attachments |
+| 8–9 | Eval on 30 real emails, prompt tuning | Slack DMs + interactive approval modal |
+| 10–11 | Jira inbound webhooks | Jira outbound (idempotent), audit log, comments |
+| 12–13 | Together: end-to-end test, deploy | |
+| 14–15 | Together: onboard 1 AM + 2–3 specialists | |
+
+(The schema, state machine and outbox foundation were scaffolded on day 0.)
+
+## 4. Frozen contract
+`app/contracts.py::DispatchPayload` is the validated task graph handed from intake/AI to the
+engine. JSON schema: `docs/dispatch_payload.schema.json`. Changes need both developers' sign-off.
+
+## 5. PRD defects (fixed in this design)
+1. **Unblock race:** two parents finishing concurrently can both see the other as not Done, so
+   the child stays Blocked. Fix: atomic `remaining_parents` counter.
+2. **Worklog double-count:** `worklog_updated` re-adds full time spent; deletes are ignored.
+   Fix: store hours per Jira worklog ID, apply deltas, handle deletes.
+3. **Reopen not handled:** Done -> reopened leaves downstream tasks unblocked. Fix: re-increment,
+   re-block Ready children, alert in-progress children.
+4. **Non-idempotent Jira creation:** retries create duplicates. Fix: idempotency key + lookup.
+5. **LLM-invented assignees:** free-string email. Fix: roster enum; code assigns people.
+6. **No graph validation:** cycles, dangling temp_ids. Fix: topological check before staging.
+7. **Approval rule contradiction:** "AM approves all" vs ">3 tasks or >20h". Decision: always
+   approve in v1.
+8. **LLM-estimated hours:** feed budget/SLA. Fix: estimates from templates/history.
+9. **Outdated models** (Claude 3.5 Sonnet / GPT-4o). Fix: route through Bifrost, current models.
+10. **Airtable option:** dropped; Postgres only.
+11. **Fireflies webhook sends meeting ID, not transcript** (verify): follow-up fetch needed.
+    WhatsApp groups can't be ingested via Business API: AM-forward flow only.
+12. **Client data to LLM:** strip unneeded PII, log IDs only, check client DPAs.
+13. **Status enum missing "In Review"** in PRD code. Fixed: included.
+
+## 6. Pilot success metric
+At least 60% of drafts approved with zero or minor edits; AM minutes per request measured
+before vs after.

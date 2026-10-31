@@ -1,0 +1,34 @@
+# ATIOS: Automated Task Intake & Orchestration System
+
+Turns client requests (email first) into AM-approved task dependency graphs, then auto-unblocks
+tasks as work completes. Spec: docs/PRD.pdf. Decisions, scope and known PRD defects:
+docs/DECISIONS.md (read it before changing architecture).
+
+## Stack
+Python 3.12 (uv), FastAPI, SQLAlchemy 2 (sync) + psycopg 3, Postgres 16, Alembic, Redis.
+Later: Jinja + HTMX UI, SQLAdmin for setup data, Slack Bolt, S3, LLM via Bifrost gateway.
+
+## Commands
+- Start infra: `docker compose up -d --wait`
+- Migrate: `uv run alembic upgrade head`
+- Tests (need compose Postgres): `uv run pytest`
+- Lint: `uv run ruff check .`
+- Re-export frozen contract after changing app/contracts.py: `uv run python -m app.contracts`
+
+## Rules (non-negotiable)
+- `app/state_machine.py::transition_status` is the ONLY code that writes `tasks.status`.
+  It row-locks, checks ALLOWED_TRANSITIONS, and writes outbox events in the same transaction.
+- Unblocking uses the `tasks.remaining_parents` counter, changed only while the child row is
+  locked (`SELECT ... FOR UPDATE`, children locked in ascending id order to avoid deadlocks).
+  Edges live in `task_edges`. Never compute "all parents done" by reading sibling rows.
+- Reopen (Done -> In Progress) must re-increment children and re-block Ready children.
+- Side effects (Slack, Jira, email) go through the `outbox` table. Never call external APIs inside
+  a status transaction.
+- The LLM picks role + deliverable template only; code assigns the person from roster/capacity.
+- LLM output is validated: Pydantic schema, roster enum built per request, cycle check, dangling
+  temp_id check. 3 retries, then the exception queue.
+- Every inbound event has an idempotency key: UNIQUE (source, external_id) on `requests`.
+- `app/contracts.py` (DispatchPayload) is the frozen contract between intake and engine.
+  Changing it requires agreement from both developers.
+- Postgres only. No SQLite in tests: locking behavior must be real.
+- Only permissively licensed deps (MIT/BSD/Apache). No secrets in the repo.

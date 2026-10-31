@@ -1,0 +1,51 @@
+# Deploying ATIOS (single server)
+
+One Linux VM (e.g. EC2 t3.medium, Ubuntu) with Docker. Caddy terminates TLS automatically.
+
+## 1. Server
+1. Point a DNS A record (e.g. `atios.yourcompany.com`) at the server. Open ports 80 and 443.
+2. Install Docker + compose plugin. Clone the repo.
+3. `cp .env.prod.example .env.prod` and fill it in (see "Credentials" below).
+4. If using Gmail with a token file: put it in `./secrets/` (mounted read-only).
+
+## 2. Start
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+# add optional processes once configured:
+docker compose -f docker-compose.prod.yml --env-file .env.prod --profile gmail --profile ai up -d
+```
+`migrate` runs `alembic upgrade head` before `web` and the workers start.
+
+## 3. First admin
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec web python -c "
+from app.db import SessionLocal; from app.models import TeamMember; from app.enums import Role, AccessLevel
+with SessionLocal.begin() as s: s.add(TeamMember(email='you@yourcompany.com', name='You',
+    role=Role.ACCOUNT_MANAGER, access_level=AccessLevel.ADMIN))"
+```
+Sign in with Google, then add clients, contacts and the team at `/admin`.
+
+## 4. Register webhooks / callbacks (all on BASE_URL)
+| Service | URL | Secret |
+|---|---|---|
+| Google OAuth redirect | `/auth/callback` | — |
+| Slack interactivity request URL | `/slack/interactions` | SLACK_SIGNING_SECRET |
+| Jira webhook (issue updated/created, worklog created/updated/deleted). Register via the REST API with a secret so it's signed. | `/webhooks/jira` | JIRA_WEBHOOK_SECRET |
+| Fireflies webhook (V2, `meeting.transcribed`) | `/webhooks/fireflies` | FIREFLIES_WEBHOOK_SECRET |
+| Twilio WhatsApp "when a message comes in" | `/webhooks/twilio` | TWILIO_AUTH_TOKEN |
+
+## 5. Operations
+- Logs: `docker compose -f docker-compose.prod.yml logs -f web worker`
+- Backups: `docker compose ... exec postgres pg_dump -U atios atios | gzip > atios-$(date +%F).sql.gz` (daily cron, copy off-box).
+- Upgrade: `git pull && docker compose ... up -d --build` (migrations run automatically).
+- Retention: the worker purges bodies of closed requests older than RETENTION_DAYS hourly.
+
+## Credentials checklist
+- Google OAuth client (Web app, consent screen *Internal*), Workspace domain
+- Slack app: bot token (`chat:write`, `chat:write.public`), signing secret, interactivity on
+- LLM gateway (Bifrost): base URL, model, key; transcription model name if not `whisper-1`
+- Gmail: token file for the intake mailbox, or service account + delegation
+- Jira: site URL, bot user email, API token; webhook secret; per-client project keys in /admin
+- Fireflies: API key + webhook secret
+- Twilio: account SID + auth token, WhatsApp sender
+- S3 bucket (optional) + IAM role with s3:GetObject/PutObject on it

@@ -1,0 +1,12 @@
+{$ATIOS_DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 30MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+	}
+	reverse_proxy web:8000
+}

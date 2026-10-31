@@ -31,7 +31,13 @@ Scope is frozen. New requests go to sprint 2.
 Gmail intake, Google login + roles, SQLAdmin, LLM decomposition, approval screen, My Tasks,
 task detail, exception queue + triage.
 
-**Remaining split:**
+**Also built (day 1):** audit log, comments, attachments, time logging, Jira sync, Fireflies,
+WhatsApp + voice notes, Slack Approve button, webhook security, ops dashboard, budget burn,
+pilot edit-rate metric, PII redaction + retention, eval script, Docker deployment.
+All external integrations are tested against fakes only until real credentials exist.
+**Skipped on purpose:** Microsoft Teams (P3; the team uses Google Workspace + Slack).
+
+**Original remaining split (now mostly done; use for verification with real credentials):**
 | Shagun | Prasad |
 |---|---|
 | Eval on 30 real emails, prompt tuning, Fireflies | Jira outbound (idempotent) + inbound webhooks with worklog deltas |
@@ -77,6 +83,14 @@ engine. JSON schema: `docs/dispatch_payload.schema.json`. Changes need both deve
   The sender address is not sent to the LLM; the body still is (signatures may contain names).
 - **AM draft edits** replace the whole draft graph via `replace_draft` (revalidated contract).
 - **UI:** server-rendered Jinja forms, no JS build. Session CSRF token on every POST.
+- **Jira is one-way for status** (Jira -> ATIOS); ATIOS only creates issues. Jira jumps are
+  applied by walking legal transitions (`system_transition`); a status ATIOS can't reach
+  (task still Blocked) is audited and alerted to the AM, never forced.
+- **Worklogs** are stored per Jira worklog id (update = replace, delete = remove), fixing the
+  PRD double-count. Budget burn = Jira worklogs + hours logged on non-Jira tasks in ATIOS.
+- **Webhooks** verify raw-body signatures; unconfigured endpoints return 503; deliveries are
+  de-duplicated by id. Rate limit is per process (fine for one server).
+- **Attachments** are only served through an authorized route as downloads (nosniff, sandbox).
 - Dependency licenses: Authlib (BSD), SQLAdmin (BSD), itsdangerous (BSD), slack_sdk (MIT),
   google-api-python-client / google-auth (Apache-2.0), FastAPI (MIT), SQLAlchemy (MIT),
   psycopg (LGPL-3.0, used unmodified as a library), Alembic (MIT), Pydantic (MIT).

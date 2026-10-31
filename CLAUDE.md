@@ -31,6 +31,13 @@ Later: Jinja + HTMX UI, SQLAdmin for setup data, Slack Bolt, S3, LLM via Bifrost
   (URLs /tasks/{id} and /requests/{id} are linked from Slack: keep them stable)
 - Permissions: request actions = client's AM or admin; task actions = assignee, client's AM
   or admin. Every POST checks the session CSRF token.
+- `app/audit.py` audit trail (pass `actor=` to every state_machine call: member:<id> | system:<x>)
+- `app/storage.py` attachments (local / S3) · `app/metrics.py` ops dashboard + pilot metric
+- `app/webhooks.py` signed inbound webhooks + Slack interactivity · `app/jira.py` ·
+  `app/fireflies.py` · `app/whatsapp.py` · `app/privacy.py` (redaction + retention)
+- Worker side effects: Slack messages are rendered in `worker.render`; anything else is a
+  handler in `worker._handlers`. A new EventType needs one of the two, plus a test.
+- Deploy: Dockerfile + docker-compose.prod.yml + docs/DEPLOY.md
 - External services are behind Protocols with fakes in tests (Notifier, GmailClient).
 
 ## Rules (non-negotiable)

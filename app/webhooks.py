@@ -191,6 +191,13 @@ def build_router(
             raise bad_signature("slack")
         form = await request.form()
         payload = json.loads(str(form.get("payload", "{}")))
+        respond = slack_responder or _post_to_slack_response_url
+        if payload.get("type") == "message_action" and \
+                payload.get("callback_id") == "send_to_atios":
+            text = _ingest_slack_message(factory, payload)
+            if payload.get("response_url"):
+                respond(payload["response_url"], {"response_type": "ephemeral", "text": text})
+            return JSONResponse({})
         action = next((a for a in payload.get("actions", [])
                        if a.get("action_id") == "approve_draft"), None)
         if action is None:
@@ -198,13 +205,41 @@ def build_router(
         text = _approve_from_slack(factory, (payload.get("user") or {}).get("id", ""),
                                    int(action.get("value", "0")))
         if payload.get("response_url"):
-            respond = slack_responder or _post_to_slack_response_url
             respond(payload["response_url"],
                             {"replace_original": False, "response_type": "ephemeral",
                              "text": text})
         return JSONResponse({})
 
     return router
+
+
+def _ingest_slack_message(factory: sessionmaker[Session], payload: dict[str, Any]) -> str:
+    """1.7: the "Send to ATIOS" message shortcut turns a Slack message into a request.
+    Only active team members can use it; the client is matched by Slack channel id."""
+    from app.enums import Source
+    from app.intake import InboundMessage, ingest_message
+
+    user_id = (payload.get("user") or {}).get("id", "")
+    channel_id = (payload.get("channel") or {}).get("id", "")
+    message = payload.get("message") or {}
+    ts, text = str(message.get("ts", "")), str(message.get("text", "")).strip()
+    if not (channel_id and ts):
+        return "Couldn't read that message."
+    if not text:
+        return "That message has no text to send."
+    with factory.begin() as s:
+        member = s.scalar(select(TeamMember).where(TeamMember.slack_user_id == user_id,
+                                                   TeamMember.is_active.is_(True)))
+        if member is None:
+            return "Your Slack account isn't linked to an active ATIOS team member."
+        rid = ingest_message(s, InboundMessage(
+            source=Source.SLACK, external_id=f"{channel_id}:{ts}", sender=channel_id.lower(),
+            subject=f"Slack message from #{(payload.get('channel') or {}).get('name', channel_id)}",
+            body_text=text,
+        ), extra={"sent_by_member_id": member.id})
+    if rid is None:
+        return "This message was already sent to ATIOS."
+    return f"Sent to ATIOS as request #{rid}."
 
 
 def _approve_from_slack(factory: sessionmaker[Session], slack_user_id: str, rid: int) -> str:

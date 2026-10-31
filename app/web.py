@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app import audit, metrics
+from app import audit, metrics, playbooks
 from app.audit import member_actor
 from app.auth import SESSION_KEY
 from app.config import Settings
@@ -362,6 +362,47 @@ def build_router(
             round(100 * (ctx["edits"]["unchanged"] + ctx["edits"]["minor"]) / total)
             if total else None)
         return render(request, "ops.html", ctx)
+
+    @router.get("/ops/ai", response_class=HTMLResponse)
+    def ops_ai(request: Request, m: TeamMember = Depends(member)):
+        if m.access_level == AccessLevel.MEMBER:
+            raise HTTPException(403, "for account managers and admins")
+        with factory() as s:
+            clients = [c for c in s.scalars(select(Client).order_by(Client.name))
+                       if can_manage_request(m, c)]
+            stale = {c.id for c in playbooks.stale_clients(s, settings.playbook_review_days)}
+            ctx = {"me": m, "quality": metrics.ai_quality(s), "clients": clients,
+                   "stale": stale, "review_days": settings.playbook_review_days}
+        return render(request, "ops_ai.html", ctx)
+
+    def _managed_client(s: Session, cid: int, m: TeamMember) -> Client:
+        client = s.get(Client, cid)
+        if client is None:
+            raise HTTPException(404, "client not found")
+        if not can_manage_request(m, client):
+            raise HTTPException(403, "only the client's account manager or an admin can do this")
+        return client
+
+    @router.post("/clients/{cid}/lessons", dependencies=[Depends(check_csrf)])
+    def lesson(cid: int, lesson: str = Form(""), remove: str = Form(""),
+               m: TeamMember = Depends(member)):
+        with factory.begin() as s:
+            _managed_client(s, cid, m)
+            if remove.isdigit():
+                playbooks.remove_lesson(s, cid, int(remove), member_actor(m.id))
+            else:
+                try:
+                    playbooks.add_lesson(s, cid, lesson, member_actor(m.id))
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc)) from exc
+        return RedirectResponse(f"/ops/ai#client-{cid}", status_code=303)
+
+    @router.post("/clients/{cid}/playbook-reviewed", dependencies=[Depends(check_csrf)])
+    def playbook_reviewed(cid: int, m: TeamMember = Depends(member)):
+        with factory.begin() as s:
+            _managed_client(s, cid, m)
+            playbooks.mark_reviewed(s, cid, member_actor(m.id))
+        return RedirectResponse(f"/ops/ai#client-{cid}", status_code=303)
 
     @router.post("/tasks/{task_id}/comments", dependencies=[Depends(check_csrf)])
     def add_comment(task_id: int, body: str = Form(...), m: TeamMember = Depends(member)):

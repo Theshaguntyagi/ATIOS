@@ -140,6 +140,50 @@ def stuck_blocked(session: Session, days: int = 3) -> list[Task]:
         .order_by(Task.updated_at)))
 
 
+@dataclass
+class EditedPlan:
+    request: Request
+    client: str
+    planned: list[str]
+    final: list[str]
+
+
+def ai_quality(session: Session, limit: int = 20) -> dict[str, Any]:
+    """12.4: what the AI got wrong, so AMs can turn it into playbook lessons."""
+    failed = session.execute(
+        select(Request, Client.name).outerjoin(Client, Request.client_id == Client.id)
+        .where(Request.status == RequestStatus.FAILED).order_by(Request.id.desc()).limit(limit)
+    ).all()
+    reasons: dict[str, int] = {}
+    for req, _ in failed:
+        key = (req.failure_reason or "unknown").split(":")[0][:80]
+        reasons[key] = reasons.get(key, 0) + 1
+
+    edited: list[EditedPlan] = []
+    reqs = session.execute(
+        select(Request, Client.name).join(Client, Request.client_id == Client.id)
+        .where(Request.status == RequestStatus.DISPATCHED, Request.llm_draft.is_not(None))
+        .order_by(Request.id.desc()).limit(200)
+    ).all()
+    for req, client_name in reqs:
+        tasks = session.scalars(select(Task).where(Task.request_id == req.id)
+                                .order_by(Task.id)).all()
+        titles = {t.id: t.title for t in tasks}
+        parents: dict[int, set[str]] = {t.id: set() for t in tasks}
+        for e in session.scalars(select(TaskEdge).where(TaskEdge.child_id.in_(titles))):
+            parents[e.child_id].add(titles[e.parent_id])
+        final = [(t.title, t.role.value, frozenset(parents[t.id])) for t in tasks]
+        if classify_edit(req.llm_draft or {}, final) == "major":
+            edited.append(EditedPlan(
+                req, client_name,
+                [f"{t['title']} ({t['role']})" for t in (req.llm_draft or {}).get("tasks", [])],
+                [f"{t.title} ({t.role.value})" for t in tasks]))
+        if len(edited) >= limit:
+            break
+    return {"failed": failed, "reasons": sorted(reasons.items(), key=lambda kv: -kv[1]),
+            "edited": edited}
+
+
 def llm_usage(session: Session, days: int = 30, cost_in: float = 0.0,
               cost_out: float = 0.0) -> dict[str, Any]:
     since = datetime.now(UTC) - timedelta(days=days)

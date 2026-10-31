@@ -51,6 +51,9 @@ class Client(Base):
     # Receives draft-ready alerts and alerts for unassigned tasks.
     account_manager_id: Mapped[int | None] = mapped_column(ForeignKey("team_members.id"))
     budget_hours: Mapped[Decimal | None] = mapped_column(Numeric(8, 1))  # retainer pool
+    # 12.5: playbooks are re-checked every PLAYBOOK_REVIEW_DAYS; the AM is reminded once a week
+    playbook_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    playbook_reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     playbook: Mapped[dict[str, Any]] = mapped_column(server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

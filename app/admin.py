@@ -24,6 +24,8 @@ def normalize_identity(channel: str, identity: str) -> str:
     """Store contacts in the same form inbound senders are matched in."""
     if channel == Source.WHATSAPP.value:
         return normalize_phone(identity)
+    if channel == Source.SLACK.value:
+        return identity.strip().lstrip("#").lower()  # Slack channel id, e.g. c0123abcd
     return identity.strip().lower()
 
 

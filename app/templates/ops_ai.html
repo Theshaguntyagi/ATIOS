@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}AI quality · ATIOS{% endblock %}
+{% block content %}
+<p class="muted"><a href="/ops">← Ops</a></p>
+<h1>AI quality and playbooks</h1>
+<p class="muted">Turn what the AI gets wrong into lessons. Lessons are added to every future prompt for that client.</p>
+
+<h2>Playbooks</h2>
+{% for c in clients %}
+<div class="card" id="client-{{ c.id }}">
+  <div class="row"><strong>{{ c.name }}</strong>
+    {% if c.id in stale %}<span class="pill blocked">review due (every {{ review_days }} days)</span>{% else %}<span class="pill done">reviewed {{ c.playbook_reviewed_at.strftime('%d %b') }}</span>{% endif %}
+    <form method="post" action="/clients/{{ c.id }}/playbook-reviewed"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Mark playbook reviewed</button></form>
+    {% if me.access_level.value == 'admin' %}<a href="/admin/client/edit/{{ c.id }}">Edit rules &amp; templates</a>{% endif %}
+  </div>
+  {% set lessons = (c.playbook or {}).get('lessons', []) %}
+  {% if lessons %}<ul>{% for l in lessons %}<li>{{ l }}
+    <form method="post" action="/clients/{{ c.id }}/lessons" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="remove" value="{{ loop.index0 }}"><button class="danger" style="padding:0 6px">×</button></form></li>{% endfor %}</ul>
+  {% else %}<p class="muted">No lessons yet.</p>{% endif %}
+  <form method="post" action="/clients/{{ c.id }}/lessons" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="lesson" placeholder="e.g. Every web page needs a QA task on mobile" style="max-width:520px" required>
+    <button class="secondary">Add lesson</button>
+  </form>
+</div>
+{% else %}<p class="muted">No clients you manage.</p>{% endfor %}
+
+<h2>Why breakdowns failed</h2>
+{% if quality.reasons %}<table><tr><th>Reason</th><th>Count</th></tr>{% for r, n in quality.reasons %}<tr><td>{{ r }}</td><td>{{ n }}</td></tr>{% endfor %}</table>
+<table style="margin-top:8px"><tr><th>Request</th><th>Client</th><th>Detail</th></tr>
+{% for req, cname in quality.failed %}<tr><td><a href="/requests/{{ req.id }}">#{{ req.id }}</a></td><td>{{ cname or 'Unmatched' }}</td><td class="muted">{{ (req.failure_reason or '')[:200] }}</td></tr>{% endfor %}</table>
+{% else %}<p class="muted">No failed breakdowns.</p>{% endif %}
+
+<h2>Drafts the AM heavily rewrote</h2>
+{% for e in quality.edited %}
+<div class="card"><a href="/requests/{{ e.request.id }}">#{{ e.request.id }}</a> · {{ e.client }}
+  <div class="row" style="align-items:flex-start">
+    <div style="flex:1"><div class="muted">AI proposed</div><ul>{% for t in e.planned %}<li>{{ t }}</li>{% endfor %}</ul></div>
+    <div style="flex:1"><div class="muted">AM dispatched</div><ul>{% for t in e.final %}<li>{{ t }}</li>{% endfor %}</ul></div>
+  </div></div>
+{% else %}<p class="muted">No heavily edited drafts.</p>{% endfor %}
+{% endblock %}

@@ -51,3 +51,4 @@ class Source(StrEnum):
     FIREFLIES = "fireflies"
     WHATSAPP = "whatsapp"
     MANUAL = "manual"
+    SLACK = "slack"

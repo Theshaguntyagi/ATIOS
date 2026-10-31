@@ -79,6 +79,9 @@ class Settings(BaseSettings):
     # Webhook abuse limit per source (requests per minute, per process)
     webhook_rate_per_minute: int = 120
 
+    # Playbooks are flagged for review after this many days (PRD: bi-weekly refresh)
+    playbook_review_days: int = 14
+
     # Retention: drop email/transcript bodies this many days after a request is closed
     retention_days: int = 180
 

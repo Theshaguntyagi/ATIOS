@@ -14,6 +14,7 @@ class EventType:
     JIRA_CONFLICT = "jira_conflict"  # notify AM: Jira status can't be applied in ATIOS
     FIREFLIES_FETCH = "fireflies_fetch"  # fetch a transcript and ingest it as a request
     TRANSCRIBE_MEDIA = "transcribe_media"  # voice note -> text, then release the request
+    PLAYBOOK_REVIEW_DUE = "playbook_review_due"  # notify AM: playbook needs its periodic check
 
 
 def enqueue(session: Session, event_type: str, payload: dict[str, Any]) -> None:

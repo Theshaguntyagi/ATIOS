@@ -53,7 +53,7 @@ def normalize_email(raw: str) -> str | None:
 def match_client(session: Session, sender: str, channel: Source = Source.GMAIL) -> int | None:
     """Exact contact match first, then a domain-level contact ("@acme.com").
     Non-email channels (WhatsApp) match the normalized identity exactly."""
-    if channel == Source.WHATSAPP:
+    if channel in (Source.WHATSAPP, Source.SLACK):  # phone number / Slack channel id
         return session.scalar(select(ClientContact.client_id).where(
             ClientContact.channel == channel, ClientContact.identity == sender.strip().lower()))
     email = normalize_email(sender)

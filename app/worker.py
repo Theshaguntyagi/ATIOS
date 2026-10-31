@@ -111,6 +111,18 @@ def render(session: Session, event: OutboxEvent, settings: Settings) -> Message:
                 ]},
             ]
         return Message(dest, text, blocks)
+    if event.event_type == EventType.PLAYBOOK_REVIEW_DUE:
+        client = session.get(Client, p["client_id"])
+        if client is None:
+            raise Undeliverable("client no longer exists")
+        dest = _am_slack(session, client.id)
+        if dest is None:
+            raise Undeliverable(f"client {client.id} has no AM with a Slack ID")
+        return Message(
+            dest,
+            f"Time for the regular check of *{client.name}*'s playbook (rules, deliverable "
+            f"templates, lessons). Review and mark it done:\n{settings.base_url}/ops/ai",
+        )
     if event.event_type == EventType.JIRA_CONFLICT:
         task = _task(session, p["task_id"])
         req = session.get(Request, task.request_id)
@@ -230,13 +242,15 @@ def run_forever(factory: sessionmaker[Session], notifier: Notifier, settings: Se
         try:
             while process_one(factory, notifier, settings, **integrations):
                 pass
-            if time.monotonic() - last_purge > 3600:  # hourly retention sweep
+            if time.monotonic() - last_purge > 3600:  # hourly housekeeping
+                from app.playbooks import queue_review_reminders
                 from app.privacy import purge_closed_bodies
 
                 with factory.begin() as s:
                     n = purge_closed_bodies(s, settings.retention_days)
-                if n:
-                    log.info("retention: purged %s request bodies", n)
+                    r = queue_review_reminders(s, settings.playbook_review_days)
+                if n or r:
+                    log.info("housekeeping: purged %s bodies, %s playbook reminders", n, r)
                 last_purge = time.monotonic()
         except Exception:
             log.exception("outbox loop error")

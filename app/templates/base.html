@@ -37,7 +37,7 @@
 <body>
 <header>
   <span class="brand">ATIOS</span>
-  <nav><a href="/">My work</a>{% if me and me.access_level.value == 'admin' %}<a href="/admin/">Admin</a>{% endif %}</nav>
+  <nav><a href="/">My work</a>{% if me and me.access_level.value in ('am', 'admin') %}<a href="/ops">Ops</a>{% endif %}{% if me and me.access_level.value == 'admin' %}<a href="/admin/">Admin</a>{% endif %}</nav>
   {% if me %}<span class="muted">{{ me.name }}</span> <a href="/auth/logout">Sign out</a>{% endif %}
 </header>
 <main>{% block content %}{% endblock %}</main>

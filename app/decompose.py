@@ -27,6 +27,7 @@ from app.contracts import TEMP_ID_PATTERN, DispatchPayload
 from app.enums import Priority, RequestStatus, Role, TaskStatus
 from app.models import Client, Request, Task, TeamMember
 from app.outbox import EventType, enqueue
+from app.privacy import redact
 from app.state_machine import create_draft
 
 log = logging.getLogger("atios.decompose")
@@ -147,12 +148,12 @@ def build_messages(client: Client, req: Request) -> list[dict[str, str]]:
         templates=", ".join(templates) or "(none)",
         playbook=rules if isinstance(rules, str) else json.dumps(rules),
     )
-    # Sender address is deliberately omitted: not needed to plan the work.
+    # Sender address is omitted and emails/phones in the text are redacted: not needed to plan.
     user = (
         f"Client: {client.name}\n"
         "<client_request>\n"
-        f"Subject: {raw.get('subject', '')}\n\n"
-        f"{raw.get('body', '')}\n"
+        f"Subject: {redact(str(raw.get('subject', '')))}\n\n"
+        f"{redact(str(raw.get('body', '')))}\n"
         "</client_request>"
     )
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]

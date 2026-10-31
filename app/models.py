@@ -171,6 +171,20 @@ class JiraWorklog(Base):
     )
 
 
+class TimeEntry(Base):
+    """Hours logged in ATIOS for work not tracked in Jira (Jira time comes via worklogs)."""
+
+    __tablename__ = "time_entries"
+    __table_args__ = (CheckConstraint("hours > 0 AND hours <= 24", name="ck_time_entry_hours"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("team_members.id"))
+    hours: Mapped[Decimal] = mapped_column(Numeric(5, 2))
+    note: Mapped[str] = mapped_column(String(300), server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class WebhookDelivery(Base):
     """Replay protection: a delivery id is processed at most once per source."""
 

@@ -49,6 +49,19 @@
 </form>
 {% endif %}
 
+<h2 id="time">Time · {{ logged_hours.normalize() }} h logged{% if task.estimated_hours is not none %} of {{ task.estimated_hours.normalize() }} h estimated{% endif %}</h2>
+{% if task.due_date %}<p class="muted">Due {{ task.due_date }}</p>{% endif %}
+{% if time_entries %}<table>{% for e in time_entries %}<tr><td>{{ names.get(e.member_id, '') }}</td><td>{{ e.hours.normalize() }} h</td><td class="muted">{{ e.note }}</td><td class="muted">{{ e.created_at.strftime('%d %b') }}</td></tr>{% endfor %}</table>{% endif %}
+{% if task.jira_key %}<p class="muted">Tracked in Jira as {{ task.jira_key }}: {{ jira_hours | round(2) }} h synced from worklogs.</p>
+{% elif can_upload %}
+<form method="post" action="/tasks/{{ task.id }}/time" class="row card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input name="hours" placeholder="Hours, e.g. 1.5" required style="max-width:140px">
+  <input name="note" placeholder="Note (optional)" style="max-width:320px">
+  <button class="secondary">Log time</button>
+</form>
+{% endif %}
+
 <h2 id="comments">Comments</h2>
 {% for c, author in comments %}
 <div class="card"><strong>{{ author.name }}</strong> <span class="muted">· {{ c.created_at.strftime('%d %b %H:%M') }}</span>

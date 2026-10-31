@@ -14,10 +14,10 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
-from sqlalchemy import case, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app import audit
+from app import audit, metrics
 from app.audit import member_actor
 from app.auth import SESSION_KEY
 from app.config import Settings
@@ -27,11 +27,13 @@ from app.intake import TriageError, assign_client
 from app.models import (
     AuditEvent,
     Client,
+    JiraWorklog,
     Task,
     TaskAttachment,
     TaskComment,
     TaskEdge,
     TeamMember,
+    TimeEntry,
 )
 from app.models import Request as WorkRequest
 from app.state_machine import (
@@ -301,14 +303,63 @@ def build_router(
                 AuditEvent.entity_type == "task", AuditEvent.entity_id == task.id
             ).order_by(AuditEvent.id)).all()
             names = dict(s.execute(select(TeamMember.id, TeamMember.name)).all())
+            time_entries = s.scalars(select(TimeEntry).where(TimeEntry.task_id == task.id)
+                                     .order_by(TimeEntry.id)).all()
+            jira_seconds = s.scalar(select(func.coalesce(func.sum(JiraWorklog.seconds), 0))
+                                    .where(JiraWorklog.task_id == task.id)) or 0
+        logged = sum((e.hours for e in time_entries), Decimal(0)) + Decimal(jira_seconds) / 3600
         return render(request, "task.html", {
             "me": m, "task": task, "req": req, "client": client, "parents": parents,
             "children": children, "assignee": assignee, "actions": actions,
             "comments": comments, "files": files, "history": history,
-            "actor_name": lambda a: actor_label(a, names),
+            "actor_name": lambda a: actor_label(a, names), "names": names,
             "can_upload": can_change_task(m, task, client),
             "max_upload_mb": settings.max_upload_mb,
+            "time_entries": time_entries, "jira_hours": Decimal(jira_seconds) / 3600,
+            "logged_hours": logged.quantize(Decimal("0.01")),
         })
+
+    @router.post("/tasks/{task_id}/time", dependencies=[Depends(check_csrf)])
+    def log_time(task_id: int, hours: str = Form(...), note: str = Form(""),
+                 m: TeamMember = Depends(member)):
+        try:
+            value = Decimal(hours)
+        except InvalidOperation:
+            raise HTTPException(400, "hours must be a number") from None
+        if not (Decimal(0) < value <= 24):
+            raise HTTPException(400, "hours must be between 0 and 24")
+        with factory.begin() as s:
+            task, _, client = load_task(s, task_id, m)
+            if not can_change_task(m, task, client):
+                raise HTTPException(403, "only the assignee, the client's AM or an admin can "
+                                         "log time")
+            if task.jira_key:
+                raise HTTPException(409, f"log time in Jira ({task.jira_key}); it syncs here")
+            s.add(TimeEntry(task_id=task_id, member_id=m.id, hours=value,
+                            note=note.strip()[:300]))
+            audit.record(s, member_actor(m.id), "task", task_id, "time_logged",
+                         hours=str(value))
+        return RedirectResponse(f"/tasks/{task_id}#time", status_code=303)
+
+    @router.get("/ops", response_class=HTMLResponse)
+    def ops(request: Request, m: TeamMember = Depends(member)):
+        if m.access_level == AccessLevel.MEMBER:
+            raise HTTPException(403, "the ops dashboard is for account managers and admins")
+        with factory() as s:
+            ctx = {
+                "me": m,
+                "load": metrics.member_load(s),
+                "burn": metrics.client_burn(s),
+                "breaches": metrics.sla_breaches(s),
+                "stuck": metrics.stuck_blocked(s),
+                "health": metrics.health(s),
+                "edits": metrics.edit_rate(s),
+            }
+        total = sum(ctx["edits"].values())
+        ctx["approved_as_is_pct"] = (
+            round(100 * (ctx["edits"]["unchanged"] + ctx["edits"]["minor"]) / total)
+            if total else None)
+        return render(request, "ops.html", ctx)
 
     @router.post("/tasks/{task_id}/comments", dependencies=[Depends(check_csrf)])
     def add_comment(task_id: int, body: str = Form(...), m: TeamMember = Depends(member)):

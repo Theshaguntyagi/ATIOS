@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Ops · ATIOS{% endblock %}
+{% block content %}
+<h1>Operations</h1>
+
+<div class="row" style="align-items:stretch">
+  <div class="card" style="flex:1;min-width:220px">
+    <div class="muted">Drafts approved as-is or lightly edited</div>
+    <div style="font-size:28px;font-weight:700">{{ approved_as_is_pct ~ '%' if approved_as_is_pct is not none else '—' }}</div>
+    <div class="muted">pilot target ≥ 60% · unchanged {{ edits.unchanged }} · minor {{ edits.minor }} · major {{ edits.major }}</div>
+  </div>
+  <div class="card" style="flex:1;min-width:220px">
+    <div class="muted">Needs attention</div>
+    <div>{{ health.failed_requests }} failed breakdowns · {{ health.unmatched_requests }} unmatched senders</div>
+    <div>{{ health.unassigned_open_tasks }} open tasks without an assignee</div>
+    <div>{{ health.failed_alerts }} failed alerts · {{ health.skipped_alerts }} skipped · {{ health.pending_alerts }} pending</div>
+  </div>
+</div>
+
+<h2>Team load (open work)</h2>
+<table>
+  <tr><th>Member</th><th>Role</th><th>Open tasks</th><th>Estimated hours</th><th>Weekly capacity</th><th>Load</th></tr>
+  {% for r in load %}
+  <tr><td>{{ r.name }}</td><td>{{ r.role | replace('_', ' ') }}</td><td>{{ r.open_tasks }}</td>
+      <td>{{ r.open_hours.normalize() }}</td><td>{{ r.capacity.normalize() }}</td>
+      <td><span class="pill {{ 'failed' if r.utilization > 1 else ('blocked' if r.utilization > 0.8 else '') }}">{{ (r.utilization * 100) | round | int }}%</span></td></tr>
+  {% endfor %}
+</table>
+
+<h2>Budget burn by client</h2>
+<table>
+  <tr><th>Client</th><th>Budget (h)</th><th>Logged (h)</th><th>Used</th></tr>
+  {% for b in burn %}
+  <tr><td>{{ b.name }}</td><td>{{ b.budget.normalize() if b.budget is not none else '—' }}</td><td>{{ b.burned.normalize() }}</td>
+      <td>{% if b.pct is not none %}<span class="pill {{ 'failed' if b.pct > 1 else ('blocked' if b.pct > 0.8 else '') }}">{{ (b.pct * 100) | round | int }}%</span>{% else %}<span class="muted">no budget set</span>{% endif %}</td></tr>
+  {% endfor %}
+</table>
+<p class="muted">Logged = Jira worklogs + hours logged on ATIOS tasks.</p>
+
+<h2>Past due</h2>
+{% if breaches %}<table><tr><th>Task</th><th>Due</th><th>Status</th></tr>
+  {% for t in breaches %}<tr><td><a href="/tasks/{{ t.id }}">{{ t.title }}</a></td><td>{{ t.due_date }}</td><td><span class="pill failed">{{ STATUS_LABELS[t.status] }}</span></td></tr>{% endfor %}
+</table>{% else %}<p class="muted">Nothing past due.</p>{% endif %}
+
+<h2>Blocked for more than 3 days</h2>
+{% if stuck %}<table><tr><th>Task</th><th>Waiting on</th><th>Since</th></tr>
+  {% for t in stuck %}<tr><td><a href="/tasks/{{ t.id }}">{{ t.title }}</a></td><td>{{ t.remaining_parents }} task(s)</td><td>{{ t.updated_at.strftime('%d %b') }}</td></tr>{% endfor %}
+</table>{% else %}<p class="muted">Nothing stuck.</p>{% endif %}
+{% endblock %}

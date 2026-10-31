@@ -225,10 +225,19 @@ def process_one(
 def run_forever(factory: sessionmaker[Session], notifier: Notifier, settings: Settings,
                 **integrations: Any) -> None:
     log.info("outbox worker started with %s", sorted(k for k, v in integrations.items() if v))
+    last_purge = 0.0
     while True:
         try:
             while process_one(factory, notifier, settings, **integrations):
                 pass
+            if time.monotonic() - last_purge > 3600:  # hourly retention sweep
+                from app.privacy import purge_closed_bodies
+
+                with factory.begin() as s:
+                    n = purge_closed_bodies(s, settings.retention_days)
+                if n:
+                    log.info("retention: purged %s request bodies", n)
+                last_purge = time.monotonic()
         except Exception:
             log.exception("outbox loop error")
         time.sleep(settings.outbox_poll_seconds)

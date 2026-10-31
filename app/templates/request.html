@@ -28,6 +28,7 @@
 
 {% if editable %}
 <h2>{{ 'Review the draft' if req.status.value == 'drafted' else 'Break it down manually' }}</h2>
+{% if req.status.value == 'received' %}<p class="muted">The automatic breakdown hasn't run yet. You can wait, or break it down yourself now.</p>{% endif %}
 <form method="post" action="/requests/{{ req.id }}/draft" class="card">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="row" style="margin-bottom:10px">

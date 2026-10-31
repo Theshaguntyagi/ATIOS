@@ -63,7 +63,15 @@ class Decomposer(Protocol):
 
 
 class TransportError(Exception):
-    pass
+    """Temporary (timeout, connection, 408/429/5xx): leave the request RECEIVED, retry later."""
+
+
+class PermanentLLMError(Exception):
+    """This request will never succeed as-is (e.g. 400 context too long, 413, content filter).
+    Fails the request so it can't block the queue."""
+
+
+RETRYABLE_STATUS = {408, 425, 429}
 
 
 class GatewayDecomposer:
@@ -93,10 +101,17 @@ class GatewayDecomposer:
             body["response_format"] = {"type": "json_object"}
         try:
             resp = self._http.post("/chat/completions", json=body)
-            resp.raise_for_status()
-            return resp.json()["choices"][0]["message"]["content"]
-        except (httpx2.HTTPError, KeyError, IndexError, ValueError) as exc:
+        except httpx2.RequestError as exc:  # timeouts, connection errors
             raise TransportError(f"{type(exc).__name__}: {exc}") from exc
+        if resp.status_code >= 500 or resp.status_code in RETRYABLE_STATUS:
+            raise TransportError(f"gateway HTTP {resp.status_code}")
+        if resp.status_code >= 400:
+            raise PermanentLLMError(f"gateway HTTP {resp.status_code}: {resp.text[:500]}")
+        try:
+            content = resp.json()["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError, ValueError):
+            return ""  # malformed body: treated as an invalid reply (counts as an attempt)
+        return content if isinstance(content, str) else ""  # null content (refusal/tool call)
 
 
 # ---------------------------------------------------------------- prompt
@@ -224,40 +239,65 @@ def process_one(
         client = session.get(Client, req.client_id)
         messages = build_messages(client, req)
 
-        last_error = ""
-        for attempt in range(1, settings.llm_max_attempts + 1):
-            reply = decomposer.complete(messages)  # TransportError propagates: stays RECEIVED
-            try:
-                plan = LlmPlan.model_validate(extract_json(reply))
-                payload = to_payload(session, req, client, plan)
-            except (ValueError, ValidationError) as exc:
-                last_error = _short_error(exc)
-                log.info("request %s attempt %s invalid: %s", req.id, attempt, last_error)
-                messages = [
-                    *messages,
-                    {"role": "assistant", "content": reply},
-                    {"role": "user", "content": f"That reply was invalid: {last_error}\n"
-                                                "Return the corrected JSON object only."},
-                ]
-                continue
+        try:
+            # Savepoint: undo partial work on error while keeping the row lock on `req`.
+            with session.begin_nested():
+                payload, reason = _attempt(session, decomposer, req, client, messages, settings)
+        except TransportError:
+            raise  # temporary: request stays RECEIVED (rolled back below)
+        except PermanentLLMError as exc:
+            payload, reason = None, str(exc)
+        except Exception as exc:
+            log.exception("request %s: unexpected decomposition error", req.id)
+            payload, reason = None, f"internal error: {type(exc).__name__}: {exc}"
+
+        if payload is not None:
             create_draft(session, payload)
             session.commit()
             log.info("request %s drafted with %s tasks", req.id, len(payload.tasks))
             return True
 
         req.status = RequestStatus.FAILED
-        req.failure_reason = f"LLM output invalid after {settings.llm_max_attempts} attempts: " \
-                             f"{last_error}"[:2000]
+        req.failure_reason = reason[:2000]
         enqueue(session, EventType.DECOMPOSITION_FAILED,
                 {"request_id": req.id, "reason": req.failure_reason})
         session.commit()
-        log.warning("request %s failed decomposition", req.id)
+        log.warning("request %s failed decomposition: %s", req.id, reason)
         return True
     except BaseException:
         session.rollback()
         raise
     finally:
         session.close()
+
+
+def _attempt(
+    session: Session,
+    decomposer: Decomposer,
+    req: Request,
+    client: Client,
+    messages: list[dict[str, str]],
+    settings: Settings,
+) -> tuple[DispatchPayload | None, str]:
+    """Up to llm_max_attempts calls, feeding validation errors back. (payload, "") on success."""
+    last_error = ""
+    for attempt in range(1, settings.llm_max_attempts + 1):
+        reply = decomposer.complete(messages)
+        if not isinstance(reply, str):
+            reply = ""
+        try:
+            plan = LlmPlan.model_validate(extract_json(reply))
+            return to_payload(session, req, client, plan), ""
+        except (ValueError, ValidationError) as exc:
+            last_error = _short_error(exc) if reply else "empty reply (no content)"
+            log.info("request %s attempt %s invalid: %s", req.id, attempt, last_error)
+            messages = [
+                *messages,
+                {"role": "assistant", "content": reply},
+                {"role": "user", "content": f"That reply was invalid: {last_error}\n"
+                                            "Return the corrected JSON object only."},
+            ]
+    return None, f"LLM output invalid after {settings.llm_max_attempts} attempts: {last_error}"
 
 
 def _short_error(exc: Exception) -> str:

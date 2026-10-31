@@ -1,12 +1,14 @@
 """Load demo data into the dev database so the screens can be tried without credentials.
 
-    uv run python -m scripts.seed_demo
+    uv run python -m scripts.seed_demo            # once
+    uv run python -m scripts.seed_demo --reset    # wipe ALL dev data first, then re-seed
 
 Creates a team, one client, one inbound email, and decomposes it with a canned plan (no LLM).
 Then run the app with DEV_LOGIN=true and sign in at /auth/dev-login?email=<one of below>.
 """
 
 import json
+import sys
 
 from sqlalchemy import select
 
@@ -46,7 +48,23 @@ class CannedLLM:
         return json.dumps(CANNED_PLAN)
 
 
+def reset() -> None:
+    from sqlalchemy import text
+
+    from app.db import engine
+    from app.models import Base
+
+    if "atios_test" in str(engine.url) or "prod" in str(engine.url):
+        raise SystemExit(f"refusing to reset {engine.url}")
+    tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
+    with engine.begin() as conn:
+        conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+    print(f"wiped dev data in {engine.url.database}")
+
+
 def main() -> None:
+    if "--reset" in sys.argv:
+        reset()
     with SessionLocal.begin() as s:
         if s.scalar(select(Client).where(Client.name == "Acme Retail")):
             print("demo data already present")

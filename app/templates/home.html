@@ -31,7 +31,8 @@
     <td>
       {% if req.status.value == 'drafted' %}<span class="pill">Draft to review</span>
       {% elif req.status.value == 'failed' %}<span class="pill failed">Needs manual breakdown</span>
-      {% else %}<span class="pill blocked">Needs client</span>{% endif %}
+      {% elif req.client_id is none %}<span class="pill blocked">Needs client</span>
+      {% else %}<span class="pill">Waiting for breakdown</span>{% endif %}
     </td>
   </tr>
   {% endfor %}

@@ -150,6 +150,65 @@ def test_transport_error_leaves_request_received(factory, world):
     assert tasks_for(factory, world["request"]) == {}
 
 
+def test_null_content_counts_as_attempt_and_fails(factory, world):
+    llm = FakeLLM([None, None, None])  # type: ignore[list-item]
+    assert process_one(factory, llm) is True
+    req = request(factory, world["request"])
+    assert req.status == RequestStatus.FAILED and "empty reply" in req.failure_reason
+
+
+def test_permanent_gateway_error_fails_request(factory, world):
+    from app.decompose import PermanentLLMError
+
+    process_one(factory, FakeLLM([PermanentLLMError("gateway HTTP 400: context too long")]))
+    req = request(factory, world["request"])
+    assert req.status == RequestStatus.FAILED and "HTTP 400" in req.failure_reason
+    with factory() as s:
+        assert s.scalars(select(OutboxEvent.event_type)).all() == [EventType.DECOMPOSITION_FAILED]
+
+
+def test_poisoned_request_does_not_block_the_next_one(factory, world):
+    with factory.begin() as s:
+        nxt = Request(client_id=world["client"], source=Source.GMAIL, external_id="m2",
+                      raw_payload={"subject": "Next", "body": "Another banner"})
+        s.add(nxt)
+        s.flush()
+        next_id = nxt.id
+    # first request blows up with an unexpected error, second gets a good plan
+    process_one(factory, FakeLLM([RuntimeError("bug in mapping")]))
+    process_one(factory, FakeLLM([GOOD]))
+    assert request(factory, world["request"]).status == RequestStatus.FAILED
+    assert "internal error" in request(factory, world["request"]).failure_reason
+    assert request(factory, next_id).status == RequestStatus.DRAFTED
+
+
+def test_gateway_status_classification(monkeypatch):
+    import httpx2
+
+    from app.config import Settings
+    from app.decompose import GatewayDecomposer, PermanentLLMError
+
+    def run(status: int, body: object):
+        def handler(request):
+            return httpx2.Response(status, json=body)
+
+        d = GatewayDecomposer(Settings(llm_base_url="http://llm.test/v1", llm_model="m"))
+        d._http = httpx2.Client(base_url="http://llm.test/v1",
+                                transport=httpx2.MockTransport(handler))
+        return d.complete([{"role": "user", "content": "x"}])
+
+    ok = {"choices": [{"message": {"content": "{}"}}]}
+    assert run(200, ok) == "{}"
+    assert run(200, {"choices": [{"message": {"content": None}}]}) == ""
+    assert run(200, {"unexpected": True}) == ""
+    for code in (429, 500, 503, 408):
+        with pytest.raises(TransportError):
+            run(code, {})
+    for code in (400, 401, 404, 413):
+        with pytest.raises(PermanentLLMError):
+            run(code, {"error": "nope"})
+
+
 def test_unmatched_requests_wait_for_triage(factory, world):
     with factory.begin() as s:
         s.add(Request(source=Source.GMAIL, external_id="stranger"))

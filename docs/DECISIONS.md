@@ -71,7 +71,9 @@ engine. JSON schema: `docs/dispatch_payload.schema.json`. Changes need both deve
 - No Redis queue for the pilot: the worker polls Postgres (`python -m app.worker`).
 - **LLM:** never sees or picks people (code assigns least-loaded member per role). The client
   email is untrusted data in a delimited user message; no tools. Up to 3 attempts with the
-  validation error fed back; then FAILED + AM alert. Gateway errors leave it RECEIVED.
+  validation error fed back; then FAILED + AM alert. Temporary gateway errors (timeouts,
+  408/425/429/5xx) leave it RECEIVED for retry; permanent ones (other 4xx), empty/null replies
+  after retries, and unexpected errors FAIL the request, so one bad email can't block the queue.
   The sender address is not sent to the LLM; the body still is (signatures may contain names).
 - **AM draft edits** replace the whole draft graph via `replace_draft` (revalidated contract).
 - **UI:** server-rendered Jinja forms, no JS build. Session CSRF token on every POST.

@@ -218,8 +218,9 @@ def build_router(factory: sessionmaker[Session]) -> APIRouter:
             .outerjoin(Client, WorkRequest.client_id == Client.id)
             .where(
                 or_(
-                    WorkRequest.status.in_((RequestStatus.DRAFTED, RequestStatus.FAILED)),
-                    WorkRequest.client_id.is_(None) & (WorkRequest.status == RequestStatus.RECEIVED),
+                    WorkRequest.status.in_(
+                        (RequestStatus.DRAFTED, RequestStatus.FAILED, RequestStatus.RECEIVED)
+                    ),
                 )
             )
             .order_by(WorkRequest.id.desc())

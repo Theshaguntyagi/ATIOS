@@ -255,6 +255,21 @@ def test_failed_request_can_be_broken_down_manually(factory, w):
     assert tasks_of(factory, rid)["t1"].title == "Do the thing"
 
 
+def test_received_request_shows_as_waiting_and_can_be_done_by_hand(factory, w):
+    with factory.begin() as s:
+        req = Request(client_id=w["acme"], source=Source.GMAIL, external_id="m9",
+                      raw_payload={"subject": "Waiting one"})
+        s.add(req)
+        s.flush()
+        rid = req.id
+    am = as_("am")
+    assert "Waiting for breakdown" in am.get("/").text
+    assert "Waiting for breakdown" not in as_("bo").get("/").text  # other AM's client
+    r = am.post(f"/requests/{rid}/draft", data=draft_form(
+        _csrf_from_any(am), [{"title": "Manual task", "role": "designer"}]))
+    assert r.status_code == 303 and req_status(factory, rid) == RequestStatus.DRAFTED
+
+
 def test_admin_triages_unmatched_sender(factory, w):
     with factory.begin() as s:
         req = Request(source=Source.GMAIL, external_id="m3",

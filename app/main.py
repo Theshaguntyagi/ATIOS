@@ -4,11 +4,14 @@
 
 import secrets
 
-from fastapi import Depends, FastAPI
-from fastapi.responses import RedirectResponse
+from fastapi import Depends, FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.orm import sessionmaker
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
+from app import web
 from app.admin import mount_admin
 from app.auth import build_router, current_member_dependency
 from app.config import Settings, get_settings
@@ -40,7 +43,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_age=60 * 60 * 12,
     )
     app.include_router(build_router(settings, factory))
+    app.include_router(web.build_router(factory))
     mount_admin(app, engine, factory, secret)
+
+    @app.exception_handler(web.NeedsLogin)
+    async def needs_login(request: Request, exc: web.NeedsLogin) -> RedirectResponse:
+        target = "/auth/login" if settings.google_client_id else "/login-help"
+        return RedirectResponse(target, status_code=303)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException) -> Response:
+        if "text/html" not in request.headers.get("accept", ""):
+            return await http_exception_handler(request, exc)
+        titles = {403: "Not allowed", 404: "Not found", 409: "Can't do that right now"}
+        return web.TEMPLATES.TemplateResponse(
+            request, "error.html",
+            {"me": None, "status": exc.status_code, "detail": exc.detail,
+             "title": titles.get(exc.status_code, "Something went wrong")},
+            status_code=exc.status_code,
+        )
+
+    @app.get("/login-help", response_class=HTMLResponse)
+    def login_help() -> str:
+        hint = ("Dev login: /auth/dev-login?email=you@company.com"
+                if settings.dev_login and settings.env == "dev" else
+                "Google sign-in is not configured. Ask an admin.")
+        return f"<p>Sign-in required.</p><p>{hint}</p>"
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -55,11 +83,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "role": member.role,
             "access_level": member.access_level,
         }
-
-    @app.get("/")
-    def home() -> RedirectResponse:
-        # Placeholder until the My Tasks / approval screens exist.
-        return RedirectResponse("/me", status_code=303)
 
     return app
 

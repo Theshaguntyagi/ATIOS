@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Request #{{ req.id }} · ATIOS{% endblock %}
+{% block content %}
+<p class="muted"><a href="/">← My work</a></p>
+<h1>Request #{{ req.id }} <span class="pill {{ 'failed' if req.status.value == 'failed' else '' }}">{{ req.status.value }}</span></h1>
+
+<div class="card">
+  <div class="row"><strong>{{ client.name if client else 'Unmatched sender' }}</strong>
+    <span class="muted">· {{ raw.get('from', '') }}</span>
+    {% if raw.get('received_at') %}<span class="muted">· {{ raw.get('received_at') }}</span>{% endif %}</div>
+  <p><strong>{{ raw.get('subject', '') }}</strong></p>
+  <pre class="email">{{ raw.get('body', '') }}</pre>
+  {% if raw.get('attachments') %}<p class="muted">Attachments: {% for a in raw.get('attachments') %}{{ a.filename }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+  {% if req.failure_reason and req.status.value in ('failed', 'rejected') %}<p class="muted">Reason: {{ req.failure_reason }}</p>{% endif %}
+</div>
+
+{% if clients %}
+<h2>Set client</h2>
+<form method="post" action="/requests/{{ req.id }}/client" class="card row">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <select name="client_id" style="max-width:280px">{% for c in clients %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select>
+  <label class="row" style="width:auto"><input type="checkbox" name="remember_sender" style="width:auto" checked> Remember this sender</label>
+  <button>Set client</button>
+</form>
+{% endif %}
+
+{% if errors %}<div class="errors"><strong>Fix these and save again:</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+
+{% if editable %}
+<h2>{{ 'Review the draft' if req.status.value == 'drafted' else 'Break it down manually' }}</h2>
+<form method="post" action="/requests/{{ req.id }}/draft" class="card">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="row" style="margin-bottom:10px">
+    <div style="flex:3"><label class="muted">Summary</label><input name="summary" value="{{ summary }}" required></div>
+    <div style="flex:1"><label class="muted">Priority</label>
+      <select name="priority">{% for p in priorities %}<option value="{{ p }}" {{ 'selected' if p == priority }}>{{ p }}</option>{% endfor %}</select></div>
+  </div>
+  <table class="draft">
+    <tr><th>ID</th><th>Title</th><th>Role</th><th>Assignee</th><th>Hours</th><th>Jira</th><th>Depends on (IDs)</th><th>Description</th></tr>
+    {% for r in rows %}{% set i = loop.index0 %}
+    <tr>
+      <td style="width:70px"><input name="tasks-{{ i }}-temp_id" value="{{ r.temp_id }}" placeholder="t{{ i + 1 }}"></td>
+      <td><input name="tasks-{{ i }}-title" value="{{ r.title }}" placeholder="{{ 'New task' if not r.title }}"></td>
+      <td><select name="tasks-{{ i }}-role">{% for role in roles %}<option value="{{ role }}" {{ 'selected' if role == r.role }}>{{ role | replace('_', ' ') }}</option>{% endfor %}</select></td>
+      <td><select name="tasks-{{ i }}-assignee_id"><option value="">Unassigned</option>{% for mm in members %}<option value="{{ mm.id }}" {{ 'selected' if (mm.id | string) == r.assignee_id }}>{{ mm.name }} ({{ mm.role.value | replace('_', ' ') }})</option>{% endfor %}</select></td>
+      <td style="width:70px"><input name="tasks-{{ i }}-estimated_hours" value="{{ r.estimated_hours }}"></td>
+      <td style="width:40px"><input type="checkbox" name="tasks-{{ i }}-requires_jira" {{ 'checked' if r.requires_jira }} style="width:auto"></td>
+      <td><input name="tasks-{{ i }}-depends_on" value="{{ r.depends_on }}" placeholder="t1, t2"></td>
+      <td><textarea name="tasks-{{ i }}-description">{{ r.description }}</textarea></td>
+    </tr>
+    {% endfor %}
+  </table>
+  <p class="muted">Rows without a title are ignored. Save to get more blank rows.</p>
+  <button>Save draft</button>
+</form>
+
+{% if req.status.value == 'drafted' %}
+<div class="row">
+  <form method="post" action="/requests/{{ req.id }}/approve">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button>Approve &amp; dispatch</button>
+  </form>
+  <form method="post" action="/requests/{{ req.id }}/reject" class="row">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="reason" placeholder="Reason (optional)" style="width:240px">
+    <button class="danger">Reject</button>
+  </form>
+</div>
+{% endif %}
+
+{% elif tasks %}
+<h2>Tasks</h2>
+<table>
+  <tr><th>Task</th><th>Role</th><th>Assignee</th><th>Status</th></tr>
+  {% for t in tasks %}
+  <tr><td><a href="/tasks/{{ t.id }}">{{ t.title }}</a></td><td>{{ t.role.value | replace('_', ' ') }}</td>
+      <td>{{ names.get(t.assignee_id, 'Unassigned') }}</td><td><span class="pill">{{ STATUS_LABELS[t.status] }}</span></td></tr>
+  {% endfor %}
+</table>
+{% elif req.client_id is none %}
+<p class="muted">This sender isn't matched to a client yet. An admin must set the client before it can be broken down.</p>
+{% else %}
+<p class="muted">Waiting for automatic breakdown.</p>
+{% endif %}
+{% endblock %}

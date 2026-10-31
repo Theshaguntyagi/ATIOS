@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ task.title }} · ATIOS{% endblock %}
+{% block content %}
+<p class="muted"><a href="/">← My work</a></p>
+<h1>{{ task.title }}</h1>
+<div class="card">
+  <div class="row">
+    <span class="pill {{ 'blocked' if task.status.value == 'blocked' else ('done' if task.status.value == 'done' else '') }}">{{ STATUS_LABELS[task.status] }}</span>
+    <span class="muted">{{ task.role.value | replace('_', ' ') }}</span>
+    <span class="muted">· {{ assignee.name if assignee else 'Unassigned' }}</span>
+    {% if task.estimated_hours is not none %}<span class="muted">· {{ task.estimated_hours.normalize() }} h</span>{% endif %}
+    {% if client %}<span class="muted">· {{ client.name }}</span>{% endif %}
+  </div>
+  {% if task.description %}<p>{{ task.description }}</p>{% endif %}
+  <p class="muted">Request: {{ req.summary or '' }}</p>
+  {% if actions %}
+  <div class="row">
+    {% for value, label in actions %}
+    <form method="post" action="/tasks/{{ task.id }}/status">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="to" value="{{ value }}">
+      {% if task.status.value == 'done' %}<button class="secondary">Reopen</button>
+      {% else %}<button class="{{ 'secondary' if value == 'ready' else '' }}">{{ label }}</button>{% endif %}
+    </form>
+    {% endfor %}
+  </div>
+  {% elif task.status.value == 'blocked' %}
+  <p class="muted">Waiting on {{ task.remaining_parents }} task(s) to finish.</p>
+  {% endif %}
+</div>
+
+<h2>Depends on</h2>
+{% if parents %}<table>{% for p in parents %}<tr><td><a href="/tasks/{{ p.id }}">{{ p.title }}</a></td><td><span class="pill">{{ STATUS_LABELS[p.status] }}</span></td></tr>{% endfor %}</table>
+{% else %}<p class="muted">Nothing.</p>{% endif %}
+
+<h2>Unlocks</h2>
+{% if children %}<table>{% for c in children %}<tr><td><a href="/tasks/{{ c.id }}">{{ c.title }}</a></td><td><span class="pill">{{ STATUS_LABELS[c.status] }}</span></td></tr>{% endfor %}</table>
+{% else %}<p class="muted">Nothing.</p>{% endif %}
+{% endblock %}

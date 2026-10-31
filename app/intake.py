@@ -8,8 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.enums import Source
-from app.models import ClientContact, Request
+from app.enums import RequestStatus, Source
+from app.models import Client, ClientContact, Request
 
 MAX_BODY_CHARS = 50_000
 
@@ -68,6 +68,37 @@ def match_client(session: Session, sender: str, channel: Source = Source.GMAIL) 
             ClientContact.channel == channel, ClientContact.identity == f"@{domain}"
         )
     )
+
+
+class TriageError(Exception):
+    pass
+
+
+def assign_client(
+    session: Session, request_id: int, client_id: int, remember_sender: bool = False
+) -> Request:
+    """Triage: attach an unmatched request to a client (makes it eligible for decomposition).
+    Optionally store the sender as an exact contact so future emails match automatically."""
+    req = session.execute(
+        select(Request).where(Request.id == request_id).with_for_update()
+    ).scalar_one_or_none()
+    if req is None:
+        raise TriageError(f"request {request_id} not found")
+    if req.status != RequestStatus.RECEIVED:
+        raise TriageError(f"request {request_id} is {req.status}; client can only be set before "
+                          "decomposition")
+    if session.get(Client, client_id) is None:
+        raise TriageError(f"client {client_id} not found")
+    req.client_id = client_id
+    sender = (req.raw_payload or {}).get("sender_email")
+    if remember_sender and sender:
+        session.execute(
+            insert(ClientContact)
+            .values(client_id=client_id, channel=req.source, identity=sender)
+            .on_conflict_do_nothing(constraint="uq_contact_identity")
+        )
+    session.flush()
+    return req
 
 
 def ingest_message(session: Session, msg: InboundMessage) -> int | None:

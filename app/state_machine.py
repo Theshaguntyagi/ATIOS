@@ -46,7 +46,29 @@ def create_draft(session: Session, payload: DispatchPayload) -> list[Task]:
     req = _lock_request(session, payload.request_id)
     if req.status not in (RequestStatus.RECEIVED, RequestStatus.FAILED):
         raise InvalidRequestState(f"request {req.id} is {req.status}, cannot draft")
+    tasks = _insert_graph(session, req, payload)
+    enqueue(session, EventType.DRAFT_READY, {"request_id": req.id, "task_count": len(tasks)})
+    session.flush()
+    return tasks
 
+
+def replace_draft(session: Session, payload: DispatchPayload) -> list[Task]:
+    """AM edit of a staged draft: swap the whole graph atomically.
+
+    Rebuilding from a validated DispatchPayload keeps remaining_parents and acyclicity correct
+    without incremental edge surgery."""
+    req = _lock_request(session, payload.request_id)
+    if req.status != RequestStatus.DRAFTED:
+        raise InvalidRequestState(f"request {req.id} is {req.status}, cannot edit draft")
+    for task in session.execute(select(Task).where(Task.request_id == req.id)).scalars():
+        session.delete(task)  # edges cascade
+    session.flush()
+    tasks = _insert_graph(session, req, payload)
+    session.flush()
+    return tasks
+
+
+def _insert_graph(session: Session, req: Request, payload: DispatchPayload) -> list[Task]:
     tasks: dict[str, Task] = {}
     for spec in payload.tasks:
         task = Task(
@@ -76,8 +98,6 @@ def create_draft(session: Session, payload: DispatchPayload) -> list[Task]:
     req.summary = payload.summary
     req.priority = payload.priority
     req.failure_reason = None
-    enqueue(session, EventType.DRAFT_READY, {"request_id": req.id, "task_count": len(tasks)})
-    session.flush()
     return list(tasks.values())
 
 

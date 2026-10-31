@@ -19,6 +19,7 @@ from app.enums import Source
 from app.intake import InboundMessage, ingest_message
 from app.models import OutboxEvent, Request
 from app.outbox import EventType, enqueue
+from app.throttle import call as throttled
 
 
 def normalize_phone(raw: str) -> str:
@@ -64,8 +65,9 @@ class GatewayTranscriber:
     def transcribe(self, audio: bytes, content_type: str) -> str:
         ext = {"audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/mp4": "m4a",
                "audio/amr": "amr"}.get(content_type.split(";")[0], "ogg")
-        resp = self._http.post("/audio/transcriptions", data={"model": self._model},
-                               files={"file": (f"voice.{ext}", audio, content_type)})
+        resp = throttled("llm", lambda: self._http.post(
+            "/audio/transcriptions", data={"model": self._model},
+            files={"file": (f"voice.{ext}", audio, content_type)}))
         resp.raise_for_status()
         return str(resp.json().get("text", "")).strip()
 

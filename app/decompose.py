@@ -25,10 +25,11 @@ from app import audit
 from app.config import Settings, get_settings
 from app.contracts import TEMP_ID_PATTERN, DispatchPayload
 from app.enums import Priority, RequestStatus, Role, TaskStatus
-from app.models import Client, Request, Task, TeamMember
+from app.models import Client, LlmCall, Request, Task, TeamMember
 from app.outbox import EventType, enqueue
 from app.privacy import redact
 from app.state_machine import create_draft
+from app.throttle import call as throttled
 
 log = logging.getLogger("atios.decompose")
 
@@ -101,10 +102,20 @@ class GatewayDecomposer:
         }
         if self._settings.llm_json_mode:
             body["response_format"] = {"type": "json_object"}
+        started = time.monotonic()
+        self.last_call = {"model": self._settings.llm_model, "ok": False}
         try:
-            resp = self._http.post("/chat/completions", json=body)
+            resp = throttled("llm", lambda: self._http.post("/chat/completions", json=body))
         except httpx2.RequestError as exc:  # timeouts, connection errors
             raise TransportError(f"{type(exc).__name__}: {exc}") from exc
+        self.last_call["latency_ms"] = int((time.monotonic() - started) * 1000)
+        try:
+            usage = resp.json().get("usage") or {}
+        except ValueError:
+            usage = {}
+        self.last_call.update(prompt_tokens=int(usage.get("prompt_tokens") or 0),
+                              completion_tokens=int(usage.get("completion_tokens") or 0),
+                              ok=resp.status_code < 400)
         if resp.status_code >= 500 or resp.status_code in RETRYABLE_STATUS:
             raise TransportError(f"gateway HTTP {resp.status_code}")
         if resp.status_code >= 400:
@@ -317,10 +328,12 @@ def process_one(
         client = session.get(Client, req.client_id)
         messages = build_messages(client, req)
 
+        calls: list[dict[str, Any]] = []
         try:
             # Savepoint: undo partial work on error while keeping the row lock on `req`.
             with session.begin_nested():
-                payload, reason = _attempt(session, decomposer, req, client, messages, settings)
+                payload, reason = _attempt(session, decomposer, req, client, messages, settings,
+                                           calls)
         except TransportError:
             raise  # temporary: request stays RECEIVED (rolled back below)
         except PermanentLLMError as exc:
@@ -328,6 +341,8 @@ def process_one(
         except Exception as exc:
             log.exception("request %s: unexpected decomposition error", req.id)
             payload, reason = None, f"internal error: {type(exc).__name__}: {exc}"
+        for c in calls:  # 13.8: usage is recorded whether or not the plan was usable
+            session.add(LlmCall(request_id=req.id, purpose="decompose", **c))
 
         if payload is not None:
             create_draft(session, payload, actor="system:decompose")
@@ -358,11 +373,18 @@ def _attempt(
     client: Client,
     messages: list[dict[str, str]],
     settings: Settings,
+    calls: list[dict[str, Any]] | None = None,
 ) -> tuple[DispatchPayload | None, str]:
     """Up to llm_max_attempts calls, feeding validation errors back. (payload, "") on success."""
     last_error = ""
     for attempt in range(1, settings.llm_max_attempts + 1):
-        reply = decomposer.complete(messages)
+        try:
+            reply = decomposer.complete(messages)
+        finally:
+            info = getattr(decomposer, "last_call", None)
+            if calls is not None and isinstance(info, dict):
+                calls.append({k: info.get(k) for k in (
+                    "model", "prompt_tokens", "completion_tokens", "latency_ms", "ok")})
         if not isinstance(reply, str):
             reply = ""
         try:

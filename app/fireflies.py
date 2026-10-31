@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.enums import Source
 from app.intake import InboundMessage, ingest_message, match_client
 from app.models import OutboxEvent
+from app.throttle import call as throttled
 
 API_URL = "https://api.fireflies.ai/graphql"
 QUERY = """query Transcript($id: String!) {
@@ -33,7 +34,8 @@ class FirefliesApiClient:
         self._http = httpx2.Client(timeout=30, headers={"Authorization": f"Bearer {api_key}"})
 
     def get_transcript(self, meeting_id: str) -> dict[str, Any]:
-        resp = self._http.post(API_URL, json={"query": QUERY, "variables": {"id": meeting_id}})
+        resp = throttled("fireflies", lambda: self._http.post(
+            API_URL, json={"query": QUERY, "variables": {"id": meeting_id}}))
         resp.raise_for_status()
         body = resp.json()
         if body.get("errors"):

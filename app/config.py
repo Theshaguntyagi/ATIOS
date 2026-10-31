@@ -70,6 +70,12 @@ class Settings(BaseSettings):
     twilio_auth_token: str = ""
     transcription_model: str = "whisper-1"
 
+    # Outbound API calls per second, per process (2.8). 429s are retried after Retry-After.
+    outbound_rps: dict[str, float] = {"jira": 5, "llm": 2, "gmail": 10, "fireflies": 1}
+    # Optional cost estimate for the ops dashboard (USD per 1,000 tokens); 0 = don't show cost
+    llm_cost_per_1k_input: float = 0.0
+    llm_cost_per_1k_output: float = 0.0
+
     # Webhook abuse limit per source (requests per minute, per process)
     webhook_rate_per_minute: int = 120
 

@@ -22,6 +22,7 @@ from app.enums import TaskStatus
 from app.models import Client, JiraWorklog, OutboxEvent, Request, Task
 from app.outbox import EventType, enqueue
 from app.state_machine import ExternalStatusConflict, InvalidTransition, system_transition
+from app.throttle import call as throttled
 
 log = logging.getLogger("atios.jira")
 ACTOR = "system:jira"
@@ -56,8 +57,8 @@ class JiraRestClient:
                                    auth=(email, token), timeout=30)
 
     def find_issue(self, label: str) -> tuple[str, str] | None:
-        resp = self._http.get("/search/jql", params={"jql": f'labels = "{label}"',
-                                                     "fields": "key", "maxResults": 1})
+        resp = throttled("jira", lambda: self._http.get(
+            "/search/jql", params={"jql": f'labels = "{label}"', "fields": "key", "maxResults": 1}))
         resp.raise_for_status()
         issues = resp.json().get("issues", [])
         return (str(issues[0]["id"]), issues[0]["key"]) if issues else None
@@ -74,7 +75,7 @@ class JiraRestClient:
                 {"type": "paragraph", "content": [{"type": "text", "text": description or summary}]}
             ]},
         }}
-        resp = self._http.post("/issue", json=body)
+        resp = throttled("jira", lambda: self._http.post("/issue", json=body))
         resp.raise_for_status()
         data = resp.json()
         return str(data["id"]), data["key"]

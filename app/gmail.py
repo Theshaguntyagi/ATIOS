@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.enums import Source
 from app.intake import Attachment, InboundMessage, ingest_message
+from app.throttle import throttle
 
 log = logging.getLogger("atios.gmail")
 
@@ -148,11 +149,11 @@ class GmailApiClient:
     def _ensure_labels(self) -> dict[str, str]:
         users = self._svc.users()
         existing = {
-            lb["name"]: lb["id"] for lb in users.labels().list(userId="me").execute()["labels"]
+            lb["name"]: lb["id"] for lb in users.labels().list(userId="me").execute(num_retries=3)["labels"]
         }
         for name in (PROCESS_LABEL, PROCESSED_LABEL):
             if name not in existing:
-                created = users.labels().create(userId="me", body={"name": name}).execute()
+                created = users.labels().create(userId="me", body={"name": name}).execute(num_retries=3)
                 existing[name] = created["id"]
         return existing
 
@@ -162,18 +163,21 @@ class GmailApiClient:
             userId="me", labelIds=[self._labels[PROCESS_LABEL]], maxResults=100
         )
         while req is not None:
-            resp = req.execute()
+            throttle("gmail").acquire()
+            resp = req.execute(num_retries=3)
             ids += [m["id"] for m in resp.get("messages", [])]
             req = self._svc.users().messages().list_next(req, resp)
         return ids
 
     def get_message(self, message_id: str) -> InboundMessage:
+        throttle("gmail").acquire()
         data = (
-            self._svc.users().messages().get(userId="me", id=message_id, format="full").execute()
+            self._svc.users().messages().get(userId="me", id=message_id, format="full").execute(num_retries=3)
         )
         return parse_gmail_message(data)
 
     def mark_processed(self, message_id: str) -> None:
+        throttle("gmail").acquire()
         self._svc.users().messages().modify(
             userId="me",
             id=message_id,
@@ -181,7 +185,7 @@ class GmailApiClient:
                 "addLabelIds": [self._labels[PROCESSED_LABEL]],
                 "removeLabelIds": [self._labels[PROCESS_LABEL]],
             },
-        ).execute()
+        ).execute(num_retries=3)
 
 
 def main() -> None:

@@ -171,6 +171,24 @@ class JiraWorklog(Base):
     )
 
 
+class LlmCall(Base):
+    """One row per LLM call: tokens + latency, for cost tracking (13.8)."""
+
+    __tablename__ = "llm_calls"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    request_id: Mapped[int | None] = mapped_column(
+        ForeignKey("requests.id", ondelete="SET NULL"), index=True)
+    purpose: Mapped[str] = mapped_column(String(32))  # decompose | transcribe
+    model: Mapped[str | None] = mapped_column(String(100))
+    prompt_tokens: Mapped[int | None] = mapped_column(Integer)
+    completion_tokens: Mapped[int | None] = mapped_column(Integer)
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    ok: Mapped[bool | None] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True)
+
+
 class TimeEntry(Base):
     """Hours logged in ATIOS for work not tracked in Jira (Jira time comes via worklogs)."""
 

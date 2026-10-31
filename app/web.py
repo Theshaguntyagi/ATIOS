@@ -354,6 +354,8 @@ def build_router(
                 "stuck": metrics.stuck_blocked(s),
                 "health": metrics.health(s),
                 "edits": metrics.edit_rate(s),
+                "llm": metrics.llm_usage(s, 30, settings.llm_cost_per_1k_input,
+                                         settings.llm_cost_per_1k_output),
             }
         total = sum(ctx["edits"].values())
         ctx["approved_as_is_pct"] = (

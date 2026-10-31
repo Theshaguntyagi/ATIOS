@@ -12,6 +12,7 @@ from app.enums import OutboxStatus, RequestStatus, TaskStatus
 from app.models import (
     Client,
     JiraWorklog,
+    LlmCall,
     OutboxEvent,
     Request,
     Task,
@@ -137,6 +138,25 @@ def stuck_blocked(session: Session, days: int = 3) -> list[Task]:
     return list(session.scalars(
         select(Task).where(Task.status == TaskStatus.BLOCKED, Task.updated_at < cutoff)
         .order_by(Task.updated_at)))
+
+
+def llm_usage(session: Session, days: int = 30, cost_in: float = 0.0,
+              cost_out: float = 0.0) -> dict[str, Any]:
+    since = datetime.now(UTC) - timedelta(days=days)
+    calls, ok, tin, tout, lat = session.execute(
+        select(func.count(), func.count().filter(LlmCall.ok.is_(True)),
+               func.coalesce(func.sum(LlmCall.prompt_tokens), 0),
+               func.coalesce(func.sum(LlmCall.completion_tokens), 0),
+               func.avg(LlmCall.latency_ms))
+        .where(LlmCall.created_at >= since)
+    ).one()
+    requests = session.scalar(select(func.count(func.distinct(LlmCall.request_id)))
+                              .where(LlmCall.created_at >= since)) or 0
+    cost = (tin / 1000 * cost_in + tout / 1000 * cost_out) if (cost_in or cost_out) else None
+    return {"days": days, "calls": calls, "ok": ok, "prompt_tokens": int(tin),
+            "completion_tokens": int(tout), "avg_latency_ms": int(lat or 0),
+            "requests": requests, "cost_usd": round(cost, 2) if cost is not None else None,
+            "calls_per_request": round(calls / requests, 2) if requests else None}
 
 
 def health(session: Session) -> dict[str, int]:

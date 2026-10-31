@@ -17,6 +17,13 @@
   </div>
 </div>
 
+<div class="card">
+  <div class="muted">AI usage, last {{ llm.days }} days</div>
+  <div>{{ llm.calls }} calls ({{ llm.ok }} ok) for {{ llm.requests }} requests{% if llm.calls_per_request %} · {{ llm.calls_per_request }} calls/request{% endif %}
+    · {{ '{:,}'.format(llm.prompt_tokens) }} input + {{ '{:,}'.format(llm.completion_tokens) }} output tokens
+    · avg {{ llm.avg_latency_ms }} ms{% if llm.cost_usd is not none %} · ≈ ${{ llm.cost_usd }}{% endif %}</div>
+</div>
+
 <h2>Team load (open work)</h2>
 <table>
   <tr><th>Member</th><th>Role</th><th>Open tasks</th><th>Estimated hours</th><th>Weekly capacity</th><th>Load</th></tr>

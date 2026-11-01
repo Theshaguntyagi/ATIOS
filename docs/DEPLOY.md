@@ -47,7 +47,7 @@ ID) so "Send to ATIOS" requests are matched automatically.
 
 ## Credentials checklist
 - Google OAuth client (Web app, consent screen *Internal*), Workspace domain
-- Slack app: bot token (`chat:write`, `chat:write.public`), signing secret, interactivity on
+- Slack app: bot token with scopes `chat:write`, `chat:write.public` and `commands` (needed for the "Send to ATIOS" message shortcut; reinstall the app after adding it), signing secret, interactivity on
 - LLM gateway (Bifrost): base URL, model, key; transcription model name if not `whisper-1`
 - Gmail: token file for the intake mailbox, or service account + delegation
 - Jira: site URL, bot user email, API token; webhook secret; per-client project keys in /admin

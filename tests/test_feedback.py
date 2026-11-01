@@ -121,8 +121,35 @@ def test_ai_quality_page_lists_failures(factory, w):  # noqa: F811
 # ---------------------------------------------------------------- 12.5 playbook refresh
 
 
+def test_new_client_is_not_flagged_on_day_one(factory, jw):  # noqa: F811
+    with factory() as s:
+        assert stale_clients(s, 14) == []  # never reviewed, but only just added
+
+
+def test_template_problems_are_detected_and_hidden_from_the_ai():
+    from app.playbooks import template_problems, usable_templates
+
+    templates = {
+        "ok": {"tasks": [{"key": "a", "title": "A", "role": "designer"},
+                         {"key": "b", "title": "B", "role": "qa", "depends_on": ["a"]}]},
+        "plain": {"hours": 4},
+        "bad_role": {"tasks": [{"key": "a", "title": "A", "role": "wizard"}]},
+        "dangling": {"tasks": [{"key": "a", "title": "A", "role": "qa", "depends_on": ["z"]}]},
+        "loop": {"tasks": [{"key": "a", "title": "A", "role": "qa", "depends_on": ["b"]},
+                           {"key": "b", "title": "B", "role": "qa", "depends_on": ["a"]}]},
+        "dupe": {"tasks": [{"key": "a", "title": "A", "role": "qa"},
+                           {"key": "a", "title": "B", "role": "qa"}]},
+    }
+    assert set(template_problems(templates)) == {"bad_role", "dangling", "loop", "dupe"}
+    assert set(usable_templates(templates)) == {"ok", "plain"}
+
+
 def test_review_reminders_once_a_week_until_reviewed(factory, jw):  # noqa: F811
+    from sqlalchemy import update
+
     now = datetime.now(UTC)
+    with factory.begin() as s:  # client added a month ago, never reviewed
+        s.execute(update(Client).values(created_at=now - timedelta(days=30)))
     with factory.begin() as s:
         assert queue_review_reminders(s, 14, now) == 1  # never reviewed -> remind
     with factory.begin() as s:

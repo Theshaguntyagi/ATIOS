@@ -59,6 +59,22 @@ def test_llm_template_choice_expands_into_validated_draft(factory, world):  # no
     assert tasks["t1-copy"].assignee_id == world["cw"]
 
 
+def test_untouched_chain_template_draft_counts_as_unchanged(factory, world):  # noqa: F811
+    from app.metrics import edit_rate
+    from app.state_machine import dispatch_request
+
+    with factory.begin() as s:
+        c = s.get(Client, world["client"])
+        c.playbook = {**c.playbook, "deliverable_templates": CHAIN}
+    reply = plan([{"temp_id": "t1", "title": "Diwali page", "role": "developer",
+                   "deliverable_template": "landing_page"}])
+    decompose_one(factory, FakeLLM([reply]))
+    with factory.begin() as s:
+        dispatch_request(s, world["request"])  # AM approves without edits
+    with factory() as s:
+        assert edit_rate(s) == {"unchanged": 1, "minor": 0, "major": 0}
+
+
 def test_assignment_balances_hours_against_capacity(factory, world):  # noqa: F811
     with factory.begin() as s:
         s.get(TeamMember, world["d1"]).weekly_capacity_hours = 40

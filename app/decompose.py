@@ -27,6 +27,7 @@ from app.contracts import TEMP_ID_PATTERN, DispatchPayload
 from app.enums import Priority, RequestStatus, Role, TaskStatus
 from app.models import Client, LlmCall, Request, Task, TeamMember
 from app.outbox import EventType, enqueue
+from app.playbooks import usable_templates
 from app.privacy import redact
 from app.state_machine import create_draft
 from app.throttle import call as throttled
@@ -171,7 +172,7 @@ def build_messages(client: Client, req: Request) -> list[dict[str, str]]:
     system = SYSTEM_PROMPT.format(
         schema=json.dumps(LlmPlan.model_json_schema()),
         roles=", ".join(r.value for r in Role),
-        templates=describe_templates(playbook.get("deliverable_templates") or {}),
+        templates=describe_templates(usable_templates(playbook.get("deliverable_templates") or {})),
         playbook=rules if isinstance(rules, str) else json.dumps(rules),
         # 12.4 feedback loop: corrections AMs keep making, written back into the playbook
         lessons=("\n\nLessons from past corrections (follow these):\n- " + "\n- ".join(lessons))
@@ -276,7 +277,7 @@ def expand_chains(tasks: list[dict[str, Any]], templates: dict[str, Any]) -> lis
 
 
 def to_payload(session: Session, req: Request, client: Client, plan: LlmPlan) -> DispatchPayload:
-    templates = (client.playbook or {}).get("deliverable_templates") or {}
+    templates = usable_templates((client.playbook or {}).get("deliverable_templates") or {})
     tasks = []
     for spec in plan.tasks:
         template = spec.deliverable_template if spec.deliverable_template in templates else None
@@ -390,7 +391,13 @@ def _attempt(
         try:
             plan = LlmPlan.model_validate(extract_json(reply))
             payload = to_payload(session, req, client, plan)
-            req.llm_draft = plan.model_dump(mode="json")  # baseline for the edit-rate metric
+            # Baseline for the edit-rate metric: the graph AFTER chain expansion, i.e. exactly
+            # what the AM is shown, so an untouched chain-template draft scores "unchanged".
+            req.llm_draft = {
+                "summary": payload.summary, "priority": payload.priority.value,
+                "tasks": [{"temp_id": t.temp_id, "title": t.title, "role": t.role.value,
+                           "depends_on": list(t.depends_on)} for t in payload.tasks],
+            }
             return payload, ""
         except (ValueError, ValidationError) as exc:
             last_error = _short_error(exc) if reply else "empty reply (no content)"

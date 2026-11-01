@@ -7,8 +7,9 @@
 """
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app import audit
@@ -52,10 +53,55 @@ def mark_reviewed(session: Session, client_id: int, actor: str,
 
 
 def stale_clients(session: Session, days: int, now: datetime | None = None) -> list[Client]:
+    """Reviewed longer ago than `days`; never-reviewed clients count from when they were added
+    (so go-live doesn't send every AM a reminder for every client at once)."""
     cutoff = (now or datetime.now(UTC)) - timedelta(days=days)
     return list(session.scalars(
-        select(Client).where(or_(Client.playbook_reviewed_at.is_(None),
-                                 Client.playbook_reviewed_at < cutoff)).order_by(Client.name)))
+        select(Client).where(or_(
+            and_(Client.playbook_reviewed_at.is_(None), Client.created_at < cutoff),
+            Client.playbook_reviewed_at < cutoff,
+        )).order_by(Client.name)))
+
+
+def template_problems(templates: dict[str, Any]) -> dict[str, str]:
+    """Chain templates that can't be expanded safely: {name: problem}. Such templates are
+    hidden from the AI (instead of every request failing as an 'AI error')."""
+    from app.contracts import find_cycle
+    from app.enums import Role
+
+    roles = {r.value for r in Role}
+    problems: dict[str, str] = {}
+    for name, tpl in templates.items():
+        chain = tpl.get("tasks") if isinstance(tpl, dict) else None
+        if chain is None:
+            continue
+        if not isinstance(chain, list) or not chain:
+            problems[name] = "`tasks` must be a non-empty list"
+            continue
+        keys = [str(s.get("key", "")) if isinstance(s, dict) else "" for s in chain]
+        if any(not k for k in keys) or len(set(keys)) != len(keys):
+            problems[name] = "every step needs a unique `key`"
+            continue
+        for step in chain:
+            if step.get("role") not in roles:
+                problems[name] = f"step {step['key']}: unknown role {step.get('role')!r}"
+                break
+            if not str(step.get("title", "")).strip():
+                problems[name] = f"step {step['key']}: missing title"
+                break
+            unknown = set(step.get("depends_on", [])) - set(keys)
+            if unknown:
+                problems[name] = f"step {step['key']}: depends on unknown {sorted(unknown)}"
+                break
+        else:
+            if find_cycle({s["key"]: list(s.get("depends_on", [])) for s in chain}):
+                problems[name] = "steps depend on each other in a loop"
+    return problems
+
+
+def usable_templates(templates: dict[str, Any]) -> dict[str, Any]:
+    bad = template_problems(templates)
+    return {k: v for k, v in templates.items() if k not in bad}
 
 
 def queue_review_reminders(session: Session, days: int, now: datetime | None = None) -> int:

@@ -388,8 +388,11 @@ def build_router(
             clients = [c for c in s.scalars(select(Client).order_by(Client.name))
                        if can_manage_request(m, c)]
             stale = {c.id for c in playbooks.stale_clients(s, settings.playbook_review_days)}
+            problems = {c.id: playbooks.template_problems(
+                (c.playbook or {}).get("deliverable_templates") or {}) for c in clients}
             ctx = {"me": m, "quality": metrics.ai_quality(s), "clients": clients,
-                   "stale": stale, "review_days": settings.playbook_review_days}
+                   "stale": stale, "review_days": settings.playbook_review_days,
+                   "problems": problems}
         return render(request, "ops_ai.html", ctx)
 
     def _managed_client(s: Session, cid: int, m: TeamMember) -> Client:

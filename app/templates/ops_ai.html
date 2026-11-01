@@ -9,10 +9,11 @@
 {% for c in clients %}
 <div class="card" id="client-{{ c.id }}">
   <div class="row"><strong>{{ c.name }}</strong>
-    {% if c.id in stale %}<span class="pill blocked">review due (every {{ review_days }} days)</span>{% else %}<span class="pill done">reviewed {{ c.playbook_reviewed_at.strftime('%d %b') }}</span>{% endif %}
+    {% if c.id in stale %}<span class="pill blocked">review due (every {{ review_days }} days)</span>{% elif c.playbook_reviewed_at %}<span class="pill done">reviewed {{ c.playbook_reviewed_at.strftime('%d %b') }}</span>{% else %}<span class="pill">new: first review due within {{ review_days }} days</span>{% endif %}
     <form method="post" action="/clients/{{ c.id }}/playbook-reviewed"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Mark playbook reviewed</button></form>
     {% if me.access_level.value == 'admin' %}<a href="/admin/client/edit/{{ c.id }}">Edit rules &amp; templates</a>{% endif %}
   </div>
+  {% for name, problem in problems.get(c.id, {}).items() %}<div class="errors" style="margin:6px 0">Template <strong>{{ name }}</strong> is ignored until fixed: {{ problem }}</div>{% endfor %}
   {% set lessons = (c.playbook or {}).get('lessons', []) %}
   {% if lessons %}<ul>{% for l in lessons %}<li>{{ l }}
     <form method="post" action="/clients/{{ c.id }}/lessons" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="remove" value="{{ loop.index0 }}"><button class="danger" style="padding:0 6px">×</button></form></li>{% endfor %}</ul>

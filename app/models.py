@@ -154,6 +154,8 @@ class Task(Base):
     jira_key: Mapped[str | None] = mapped_column(String(32), unique=True)
     jira_issue_id: Mapped[str | None] = mapped_column(String(32), unique=True)
     due_date: Mapped[date | None] = mapped_column(Date)
+    # From Jira's time tracking ("Remaining Estimate"), in hours; None until Jira reports it.
+    remaining_estimate_hours: Mapped[Decimal | None] = mapped_column(Numeric(7, 2))
     status: Mapped[TaskStatus] = mapped_column(
         _pg_enum(TaskStatus, "task_status"), server_default=TaskStatus.DRAFT.value, index=True
     )

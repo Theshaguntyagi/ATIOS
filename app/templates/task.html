@@ -54,7 +54,7 @@
 <h2 id="time">Time · {{ logged_hours.normalize() }} h logged{% if task.estimated_hours is not none %} of {{ task.estimated_hours.normalize() }} h estimated{% endif %}</h2>
 {% if task.due_date %}<p class="muted">Due {{ task.due_date }}</p>{% endif %}
 {% if time_entries %}<table>{% for e in time_entries %}<tr><td>{{ names.get(e.member_id, '') }}</td><td>{{ e.hours.normalize() }} h</td><td class="muted">{{ e.note }}</td><td class="muted">{{ e.created_at.strftime('%d %b') }}</td></tr>{% endfor %}</table>{% endif %}
-{% if task.jira_key %}<p class="muted">Tracked in Jira as {{ task.jira_key }}: {{ jira_hours | round(2) }} h synced from worklogs.</p>
+{% if task.jira_key %}<p class="muted">Tracked in Jira as {{ task.jira_key }}: {{ jira_hours | round(2) }} h synced from worklogs{% if task.remaining_estimate_hours is not none %} · {{ task.remaining_estimate_hours.normalize() }} h remaining (Jira estimate){% endif %}.</p>
 {% elif can_upload %}
 <form method="post" action="/tasks/{{ task.id }}/time" class="row card">
   <input type="hidden" name="csrf" value="{{ csrf }}">

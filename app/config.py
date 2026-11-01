@@ -44,7 +44,8 @@ class Settings(BaseSettings):
     gmail_token_file: str = ""
     gmail_service_account_file: str = ""
     gmail_mailbox: str = ""
-    gmail_poll_seconds: float = 60.0
+    # PRD: AM alert within ~10s of labelling. Polling (not Pub/Sub) adds up to this delay.
+    gmail_poll_seconds: float = 10.0
 
     # LLM via the Bifrost gateway (OpenAI-compatible /chat/completions).
     llm_base_url: str = ""  # e.g. https://bifrost.internal/v1

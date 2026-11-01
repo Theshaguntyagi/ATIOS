@@ -1,0 +1,85 @@
+# Running ATIOS and checking it against the PRD
+
+All commands are PowerShell, run from the project folder:
+```powershell
+cd "$HOME\atios"
+```
+
+## 1. Start the database (every time after a restart)
+Docker Desktop must be running.
+```powershell
+docker compose up -d --wait
+uv run alembic upgrade head
+```
+
+## 2. Try it with demo data (no credentials needed)
+```powershell
+uv run python -m scripts.seed_demo --reset   # sample team, client, emails, AI draft
+uv run uvicorn app.main:app --reload         # keep this window open
+```
+`.env` must contain `DEV_LOGIN=true`. Open http://localhost:8000 and sign in with
+`http://localhost:8000/auth/dev-login?email=<one of these>`:
+
+| Email | Who | What to try |
+|---|---|---|
+| `amy@demo.local` | Account manager | Open the draft request, edit it, **Approve & dispatch**. See `/ops` and `/ops/ai` |
+| `cy@demo.local` | Copywriter | Start and finish the copy task, attach a file, log time |
+| `dee@demo.local` | Designer | Banner task appears only after the copy task is done |
+| `dev@demo.local` | Developer | Build task appears after copy and banner |
+| `quinn@demo.local` | QA | QA task appears last |
+| `admin@demo.local` | Admin | `/settings`, `/admin`, triage the unmatched-sender request |
+
+### Walkthrough matching the PRD flows
+1. **AM flow (PRD §3):** as Amy, open the request on the home page, change a title or hours,
+   click **Approve & dispatch**.
+2. **Specialist flow:** as Cy, open the copy task → **Start** → attach a file → **Mark done**.
+3. **Auto-unblock (PRD §4):** as Dee, the banner task is now on the home page.
+4. **Exception flow (PRD §6):** as Admin, the unmatched sender request asks for a client; pick
+   one and the request becomes eligible for the AI.
+5. **Ops dashboard (PRD §3, Ops lead):** as Amy, open `/ops`.
+
+## 3. Compare with the PRD
+```powershell
+uv run python -m scripts.prd_check
+```
+Runs all tests and writes **`docs/PRD_COMPARISON.md`**: every PRD requirement, its status
+(Built / Different / Partial / Not built / Process), what ATIOS does, where to see it, and
+the tests that prove it. Re-run any time; it fails loudly if a mapped test fails.
+
+## 4. Run the tests only
+```powershell
+uv run pytest
+uv run ruff check .
+```
+
+## 5. Background workers (only once credentials are in `.env`)
+Each in its own window:
+```powershell
+uv run python -m app.worker      # Slack/Teams alerts, Jira issues, Fireflies, voice notes
+uv run python -m app.gmail       # reads every mailbox for the ATIOS/Process label
+uv run python -m app.decompose   # AI breakdown of new requests
+```
+Check `/settings` (as admin) to see which integrations are connected and their last errors.
+
+## 6. Load real setup data
+```powershell
+uv run python -m scripts.setup_import path\to\filled.xlsx           # check only
+uv run python -m scripts.setup_import path\to\filled.xlsx --apply   # load
+```
+Template: `docs/ATIOS_setup_template.xlsx`.
+
+## 7. AI quality check on real emails
+```powershell
+uv run python -m scripts.eval docs\eval\emails docs\eval\playbook.json
+```
+
+## 8. Production
+See `docs/DEPLOY.md`.
+
+## Troubleshooting
+| Symptom | Fix |
+|---|---|
+| `connection timeout` to localhost:5433 | `docker compose up -d --wait` (Docker stopped, e.g. after sleep) |
+| Tests say `atios_test` doesn't exist | `docker compose down -v` then `docker compose up -d --wait` |
+| Demo shows nothing to review | `uv run python -m scripts.seed_demo --reset` |
+| Dev login returns 404 | Add `DEV_LOGIN=true` to `.env` and restart the app |

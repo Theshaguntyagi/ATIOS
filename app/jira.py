@@ -11,6 +11,7 @@ Unverified against a live Jira site: endpoint shapes follow the public REST v3 d
 
 import logging
 from datetime import date
+from decimal import Decimal
 from typing import Any, Protocol
 
 from sqlalchemy import delete, select
@@ -151,6 +152,15 @@ def _apply_issue(session: Session, issue: dict[str, Any]) -> str:
                      new=new_due.isoformat() if new_due else None)
         task.due_date = new_due
         notes.append(f"due {new_due}")
+
+    # Remaining Estimate: fields.timetracking.remainingEstimateSeconds, else fields.timeestimate
+    tt = fields.get("timetracking") or {}
+    remaining_s = tt.get("remainingEstimateSeconds", fields.get("timeestimate"))
+    if remaining_s is not None:
+        new_rem = (Decimal(int(remaining_s)) / 3600).quantize(Decimal("0.01"))
+        if new_rem != task.remaining_estimate_hours:
+            task.remaining_estimate_hours = new_rem
+            notes.append(f"remaining {new_rem}h")
 
     category = (((fields.get("status") or {}).get("statusCategory")) or {}).get("key")
     target = CATEGORY_TO_STATUS.get(category or "")

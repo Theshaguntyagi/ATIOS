@@ -242,6 +242,19 @@ def test_jira_status_on_blocked_task_is_a_conflict_alert(factory, jw):
     assert any("couldn't apply" in t and d == "U_AM" for d, t in notifier.sent)
 
 
+def test_jira_remaining_estimate_syncs(factory, jw):
+    link(factory, jw["dev"], "DEV-1", "10001")
+    c = app_client()
+    event = issue_event("DEV-1", "indeterminate")
+    event["issue"]["fields"]["timetracking"] = {"remainingEstimateSeconds": 5400}
+    assert "remaining 1.50h" in post_jira(c, event, delivery="r1").json()["result"]
+    assert task(factory, jw["dev"]).remaining_estimate_hours == 1.5
+    event = issue_event("DEV-1", "indeterminate")
+    event["issue"]["fields"]["timeestimate"] = 0  # older payload shape: field-level estimate
+    post_jira(c, event, delivery="r2")
+    assert task(factory, jw["dev"]).remaining_estimate_hours == 0
+
+
 def test_worklog_deltas_never_double_count(factory, jw):
     link(factory, jw["dev"], "DEV-1", "10001")
     c = app_client()
@@ -495,6 +508,6 @@ def test_draft_message_has_approve_button_when_interactivity_configured(factory,
     while deliver_one(factory, notifier, settings):
         pass
     blocks = [b for (d, t), b in zip(notifier.sent, notifier.blocks, strict=True)
-              if "New draft" in t][-1]
+              if "draft ready for review [Client: Acme]" in t][-1]
     button = blocks[1]["elements"][0]
     assert (button["action_id"], button["value"]) == ("approve_draft", str(drafted))

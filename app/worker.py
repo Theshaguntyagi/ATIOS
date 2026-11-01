@@ -95,7 +95,10 @@ def render(session: Session, event: OutboxEvent, settings: Settings) -> Message:
         if req is None:
             raise Undeliverable(f"request {p['request_id']} no longer exists")
         dest = _am_slack(session, req.client_id, settings) or _triage(settings)
-        text = (f"New draft to review: {p.get('task_count', '?')} tasks for request #{req.id}\n"
+        client = session.get(Client, req.client_id) if req.client_id else None
+        text = (f"New task decomposition draft ready for review "
+                f"[Client: {client.name if client else 'unmatched sender'}]: "
+                f"{p.get('task_count', '?')} tasks, request #{req.id}\n"
                 f"{settings.base_url}/requests/{req.id}")
         blocks = None
         if settings.slack_signing_secret:  # interactivity configured: add an Approve button

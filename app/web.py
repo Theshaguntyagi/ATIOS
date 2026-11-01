@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app import audit, metrics, playbooks
+from app import audit, integrations, metrics, playbooks
 from app.audit import member_actor
 from app.auth import SESSION_KEY
 from app.config import Settings
@@ -36,6 +36,7 @@ from app.models import (
     TimeEntry,
 )
 from app.models import Request as WorkRequest
+from app.outbox import EventType, enqueue
 from app.state_machine import (
     ALLOWED_TRANSITIONS,
     InvalidRequestState,
@@ -362,6 +363,22 @@ def build_router(
             round(100 * (ctx["edits"]["unchanged"] + ctx["edits"]["minor"]) / total)
             if total else None)
         return render(request, "ops.html", ctx)
+
+    @router.get("/settings", response_class=HTMLResponse)
+    def settings_page(request: Request, m: TeamMember = Depends(member)):
+        if not is_admin(m):
+            raise HTTPException(403, "admins only")
+        with factory() as s:
+            items = integrations.status(s, settings)
+        return render(request, "settings.html", {"me": m, "items": items, "cfg": settings})
+
+    @router.post("/settings/test-message", dependencies=[Depends(check_csrf)])
+    def test_message(m: TeamMember = Depends(member)):
+        if not is_admin(m):
+            raise HTTPException(403, "admins only")
+        with factory.begin() as s:
+            enqueue(s, EventType.TEST_MESSAGE, {"member_id": m.id})
+        return RedirectResponse("/settings?test=queued", status_code=303)
 
     @router.get("/ops/ai", response_class=HTMLResponse)
     def ops_ai(request: Request, m: TeamMember = Depends(member)):

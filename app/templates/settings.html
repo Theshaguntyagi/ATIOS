@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Settings · ATIOS{% endblock %}
+{% block content %}
+<h1>Integrations</h1>
+<p class="muted">Secrets and connection settings live in the server's environment file (<code>.env.prod</code>), not in the database, so they can't leak from a database dump or an admin session. Change them there and restart. Clients, contacts, playbooks and the team are edited in <a href="/admin/">Admin</a>.</p>
+
+<div class="row card">
+  <form method="post" action="/settings/test-message"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Send me a test alert</button></form>
+  <span class="muted">Delivered by the worker within a few seconds; check below for errors.</span>
+</div>
+
+<table>
+  <tr><th>Integration</th><th>Status</th><th>Details</th><th>Register this URL</th><th>Last activity</th><th>Last problem</th></tr>
+  {% for i in items %}
+  <tr>
+    <td><strong>{{ i.name }}</strong></td>
+    <td>{% if i.configured %}<span class="pill done">configured</span>{% else %}<span class="pill blocked">not configured</span>{% endif %}</td>
+    <td class="muted">{{ i.detail }}</td>
+    <td>{% for label, url in i.urls %}<div class="muted">{{ label }}</div><code>{{ url }}</code>{% endfor %}</td>
+    <td class="muted">{{ i.last_activity.strftime('%d %b %H:%M') if i.last_activity else '—' }}</td>
+    <td class="muted">{{ (i.last_error or '—')[:160] }}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<h2>Runtime settings</h2>
+<table>
+  <tr><td>Environment</td><td>{{ cfg.env }}</td></tr>
+  <tr><td>Public URL</td><td><code>{{ cfg.base_url }}</code></td></tr>
+  <tr><td>Alert channel</td><td>{{ cfg.notify_backend }}</td></tr>
+  <tr><td>AI attempts per request</td><td>{{ cfg.llm_max_attempts }}</td></tr>
+  <tr><td>Playbook review every</td><td>{{ cfg.playbook_review_days }} days</td></tr>
+  <tr><td>Delete closed email bodies after</td><td>{{ cfg.retention_days }} days</td></tr>
+  <tr><td>Outbound API limits (calls/sec)</td><td>{% for k, v in cfg.outbound_rps.items() %}{{ k }} {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}</td></tr>
+</table>
+{% endblock %}

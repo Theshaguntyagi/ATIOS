@@ -24,6 +24,33 @@ class SlackNotifier:
         self._client.chat_postMessage(channel=destination, text=text, blocks=blocks)
 
 
+TEAMS_PREFIX = "teams:"  # destination form used in teams mode: "teams:<person name>" | "teams:"
+
+
+class TeamsWebhookNotifier:
+    """Posts to one Microsoft Teams channel via an incoming webhook / Workflows URL."""
+
+    def __init__(self, webhook_url: str) -> None:
+        import httpx2
+
+        if not webhook_url.startswith("https://"):
+            raise ValueError("TEAMS_WEBHOOK_URL must be https")
+        self._url = webhook_url
+        self._http = httpx2.Client(timeout=15)
+
+    def send(self, destination: str, text: str, blocks: list[dict[str, Any]] | None = None) -> None:
+        who = destination.removeprefix(TEAMS_PREFIX)
+        body = f"**For {who}:** {text}" if who else text
+        card = {"type": "message", "attachments": [{
+            "contentType": "application/vnd.microsoft.card.adaptive",
+            "content": {"type": "AdaptiveCard", "version": "1.4",
+                        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                        "body": [{"type": "TextBlock", "text": body, "wrap": True}]},
+        }]}
+        resp = self._http.post(self._url, json=card)
+        resp.raise_for_status()
+
+
 @dataclass
 class FakeNotifier:
     sent: list[tuple[str, str]] = field(default_factory=list)

@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     # Public URL of the app, used in links inside Slack messages.
     base_url: str = "http://localhost:8000"
 
+    # Where alerts go: "slack" (DMs, needs SLACK_BOT_TOKEN) or "teams" (one channel via an
+    # incoming-webhook/Workflows URL; alerts name the person they're for — webhooks can't DM).
+    notify_backend: str = "slack"
+    teams_webhook_url: str = ""
+
     # Slack. Empty token -> worker refuses to start (use the fake notifier in tests).
     slack_bot_token: str = ""
     # Where alerts go when no person can be resolved (e.g. request from unknown sender).

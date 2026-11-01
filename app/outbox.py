@@ -15,6 +15,7 @@ class EventType:
     FIREFLIES_FETCH = "fireflies_fetch"  # fetch a transcript and ingest it as a request
     TRANSCRIBE_MEDIA = "transcribe_media"  # voice note -> text, then release the request
     PLAYBOOK_REVIEW_DUE = "playbook_review_due"  # notify AM: playbook needs its periodic check
+    TEST_MESSAGE = "test_message"  # admin-triggered check that alerts are delivered
 
 
 def enqueue(session: Session, event_type: str, payload: dict[str, Any]) -> None:

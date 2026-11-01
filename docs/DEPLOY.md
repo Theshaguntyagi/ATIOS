@@ -29,10 +29,15 @@ Sign in with Google, then add clients, contacts and the team at `/admin`.
 | Service | URL | Secret |
 |---|---|---|
 | Google OAuth redirect | `/auth/callback` | — |
-| Slack interactivity request URL | `/slack/interactions` | SLACK_SIGNING_SECRET |
+| Slack interactivity request URL (also add a **message shortcut** with callback ID `send_to_atios`, name "Send to ATIOS") | `/slack/interactions` | SLACK_SIGNING_SECRET |
 | Jira webhook (issue updated/created, worklog created/updated/deleted). Register via the REST API with a secret so it's signed. | `/webhooks/jira` | JIRA_WEBHOOK_SECRET |
 | Fireflies webhook (V2, `meeting.transcribed`) | `/webhooks/fireflies` | FIREFLIES_WEBHOOK_SECRET |
 | Twilio WhatsApp "when a message comes in" | `/webhooks/twilio` | TWILIO_AUTH_TOKEN |
+
+After setting up, open `/settings` as an admin: it shows which integrations are configured,
+the exact URLs above for your domain, last activity and last error, and can send you a test
+alert. Map Slack channels to clients in `/admin` (contact channel `slack`, identity = channel
+ID) so "Send to ATIOS" requests are matched automatically.
 
 ## 5. Operations
 - Logs: `docker compose -f docker-compose.prod.yml logs -f web worker`

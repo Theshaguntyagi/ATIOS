@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings, get_settings
 from app.enums import OutboxStatus
 from app.models import Client, OutboxEvent, Request, Task, TeamMember
-from app.notify import Notifier
+from app.notify import TEAMS_PREFIX, Notifier
 from app.outbox import EventType
 
 log = logging.getLogger("atios.worker")
@@ -94,7 +94,7 @@ def render(session: Session, event: OutboxEvent, settings: Settings) -> Message:
         req = session.get(Request, p["request_id"])
         if req is None:
             raise Undeliverable(f"request {p['request_id']} no longer exists")
-        dest = _am_slack(session, req.client_id) or _triage(settings)
+        dest = _am_slack(session, req.client_id, settings) or _triage(settings)
         text = (f"New draft to review: {p.get('task_count', '?')} tasks for request #{req.id}\n"
                 f"{settings.base_url}/requests/{req.id}")
         blocks = None
@@ -111,11 +111,16 @@ def render(session: Session, event: OutboxEvent, settings: Settings) -> Message:
                 ]},
             ]
         return Message(dest, text, blocks)
+    if event.event_type == EventType.TEST_MESSAGE:
+        dest = _destination(session.get(TeamMember, p["member_id"]), settings)
+        if dest is None:
+            raise Undeliverable("that team member has no Slack ID")
+        return Message(dest, "ATIOS test message: alerts reach you. ✅")
     if event.event_type == EventType.PLAYBOOK_REVIEW_DUE:
         client = session.get(Client, p["client_id"])
         if client is None:
             raise Undeliverable("client no longer exists")
-        dest = _am_slack(session, client.id)
+        dest = _am_slack(session, client.id, settings)
         if dest is None:
             raise Undeliverable(f"client {client.id} has no AM with a Slack ID")
         return Message(
@@ -126,7 +131,7 @@ def render(session: Session, event: OutboxEvent, settings: Settings) -> Message:
     if event.event_type == EventType.JIRA_CONFLICT:
         task = _task(session, p["task_id"])
         req = session.get(Request, task.request_id)
-        dest = _am_slack(session, req.client_id if req else None) or _triage(settings)
+        dest = _am_slack(session, req.client_id if req else None, settings) or _triage(settings)
         return Message(
             dest,
             f"Jira {p.get('jira_key', '')} changed status, but ATIOS couldn't apply it to "
@@ -137,7 +142,7 @@ def render(session: Session, event: OutboxEvent, settings: Settings) -> Message:
         req = session.get(Request, p["request_id"])
         if req is None:
             raise Undeliverable(f"request {p['request_id']} no longer exists")
-        dest = _am_slack(session, req.client_id) or _triage(settings)
+        dest = _am_slack(session, req.client_id, settings) or _triage(settings)
         return Message(
             dest,
             f"Couldn't break down request #{req.id} automatically. "
@@ -153,28 +158,38 @@ def _task(session: Session, task_id: int) -> Task:
     return task
 
 
+def _destination(member: TeamMember | None, settings: Settings) -> str | None:
+    """Slack user id in slack mode; "teams:<name>" in teams mode. None if unreachable."""
+    if member is None or not member.is_active:
+        return None
+    if settings.notify_backend == "teams":
+        return TEAMS_PREFIX + member.name
+    return member.slack_user_id or None
+
+
 def _person_or_am(session: Session, task: Task, settings: Settings) -> str:
     """Assignee if set, else the client's AM, else the triage channel."""
     if task.assignee_id is not None:
-        member = session.get(TeamMember, task.assignee_id)
-        if member is None or not member.is_active or not member.slack_user_id:
+        dest = _destination(session.get(TeamMember, task.assignee_id), settings)
+        if dest is None:
             raise Undeliverable(f"assignee {task.assignee_id} has no active Slack ID")
-        return member.slack_user_id
+        return dest
     req = session.get(Request, task.request_id)
-    return _am_slack(session, req.client_id if req else None) or _triage(settings)
+    return _am_slack(session, req.client_id if req else None, settings) or _triage(settings)
 
 
-def _am_slack(session: Session, client_id: int | None) -> str | None:
+def _am_slack(session: Session, client_id: int | None, settings: Settings) -> str | None:
     if client_id is None:
         return None
     client = session.get(Client, client_id)
     if client is None or client.account_manager_id is None:
         return None
-    am = session.get(TeamMember, client.account_manager_id)
-    return am.slack_user_id if am and am.is_active and am.slack_user_id else None
+    return _destination(session.get(TeamMember, client.account_manager_id), settings)
 
 
 def _triage(settings: Settings) -> str:
+    if settings.notify_backend == "teams":
+        return TEAMS_PREFIX  # the Teams channel itself
     if not settings.slack_triage_channel:
         raise Undeliverable("no recipient and SLACK_TRIAGE_CHANNEL is not set")
     return settings.slack_triage_channel
@@ -260,13 +275,23 @@ def run_forever(factory: sessionmaker[Session], notifier: Notifier, settings: Se
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = get_settings()
+    from app.db import SessionLocal
+
+    run_forever(SessionLocal, build_notifier(settings), settings, **build_integrations(settings))
+
+
+def build_notifier(settings: Settings) -> Notifier:
+    if settings.notify_backend == "teams":
+        if not settings.teams_webhook_url:
+            raise SystemExit("NOTIFY_BACKEND=teams needs TEAMS_WEBHOOK_URL")
+        from app.notify import TeamsWebhookNotifier
+
+        return TeamsWebhookNotifier(settings.teams_webhook_url)
     if not settings.slack_bot_token:
         raise SystemExit("SLACK_BOT_TOKEN is not set")
-    from app.db import SessionLocal
     from app.notify import SlackNotifier
 
-    run_forever(SessionLocal, SlackNotifier(settings.slack_bot_token), settings,
-                **build_integrations(settings))
+    return SlackNotifier(settings.slack_bot_token)
 
 
 def build_integrations(settings: Settings) -> dict[str, Any]:

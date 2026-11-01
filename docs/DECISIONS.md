@@ -35,7 +35,12 @@ task detail, exception queue + triage.
 WhatsApp + voice notes, Slack Approve button, webhook security, ops dashboard, budget burn,
 pilot edit-rate metric, PII redaction + retention, eval script, Docker deployment.
 All external integrations are tested against fakes only until real credentials exist.
-**Skipped on purpose:** Microsoft Teams (P3; the team uses Google Workspace + Slack).
+**Day 2:** hour-based assignment vs capacity, reusable task-chain templates, AI token/cost
+tracking, outbound throttling, Slack "Send to ATIOS" intake (Zoom via Fireflies), AI-quality
+page + per-client lessons fed into prompts, playbook review reminders, integrations settings
+page, Teams channel alerts.
+**Settings page is read-only for secrets by design:** they stay in the server environment.
+**Teams** is supported as a single channel (incoming webhook can't DM); Slack remains default.
 
 **Original remaining split (now mostly done; use for verification with real credentials):**
 | Shagun | Prasad |

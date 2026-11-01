@@ -37,6 +37,11 @@ Later: Jinja + HTMX UI, SQLAdmin for setup data, Slack Bolt, S3, LLM via Bifrost
   `app/fireflies.py` · `app/whatsapp.py` · `app/privacy.py` (redaction + retention)
 - Worker side effects: Slack messages are rendered in `worker.render`; anything else is a
   handler in `worker._handlers`. A new EventType needs one of the two, plus a test.
+- `app/throttle.py` per-API rate limits + 429 retry (wrap new outbound HTTP calls in it)
+- `app/playbooks.py` lessons + playbook review reminders · `app/integrations.py` /settings status
+- Alerts: `notify_backend` slack (DMs) or teams (channel); resolve recipients via
+  `worker._destination`, never read `slack_user_id` directly.
+- Every LLM call should be recorded in `llm_calls` (decomposer sets `last_call`).
 - Deploy: Dockerfile + docker-compose.prod.yml + docs/DEPLOY.md
 - External services are behind Protocols with fakes in tests (Notifier, GmailClient).
 

@@ -155,7 +155,7 @@ REQUIREMENTS: list[Req] = [
       ["test_poll_ingests_and_swaps_labels", "test_voice_note_waits_for_transcript_then_is_decomposable"]),
     R("3.3", "AM gets a Slack notification within 10 s: 'New Task Decomposition Draft Ready "
       "for Review [Client: …]'", "PARTIAL", "Message with client name and link is sent. Timing "
-      "is not guaranteed: Gmail poll (≤10 s) + AI time (often 5–30 s).", "Slack DM",
+      "is not guaranteed: Gmail poll (≤10 s) + AI time (often 5-30 s).", "Slack DM",
       ["test_draft_message_has_approve_button_when_interactivity_configured",
        "test_draft_and_ready_alerts_reach_the_right_people"]),
     R("3.4", "Approval Staging Modal: review subtasks, roles, hours; adjust; Approve & Dispatch",

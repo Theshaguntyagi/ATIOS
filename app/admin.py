@@ -15,7 +15,7 @@ from starlette.responses import RedirectResponse
 
 from app.auth import SESSION_KEY, is_admin
 from app.enums import Source
-from app.models import Client, ClientContact, OutboxEvent, Task, TaskEdge, TeamMember
+from app.models import Client, ClientContact, Mailbox, OutboxEvent, Task, TaskEdge, TeamMember
 from app.models import Request as WorkRequest
 from app.whatsapp import normalize_phone
 
@@ -82,6 +82,25 @@ class TeamMemberAdmin(ModelView, model=TeamMember):
             data["email"] = data["email"].strip().lower()
 
 
+class MailboxAdmin(ModelView, model=Mailbox):
+    name = "Mailbox"
+    column_list = [Mailbox.id, Mailbox.address, Mailbox.client_id, Mailbox.auth,
+                   Mailbox.is_active, Mailbox.last_polled_at, Mailbox.last_error]
+    form_excluded_columns = [Mailbox.last_polled_at, Mailbox.last_ingested_at, Mailbox.last_error]
+    form_args = {
+        "client_id": {"description": "Set when this mailbox belongs to one client account: "
+                                     "every email in it is assigned to that client."},
+        "auth": {"description": '"delegated" (service account) or "token" (token_file)'},
+    }
+
+    async def on_model_change(self, data: dict[str, Any], model: Any, is_created: bool,
+                              request: Request) -> None:
+        if data.get("address"):
+            data["address"] = data["address"].strip().lower()
+        if data.get("auth") not in (None, "delegated", "token"):
+            raise ValueError('auth must be "delegated" or "token"')
+
+
 class _ReadOnly(ModelView):
     can_create = False
     can_edit = False
@@ -117,7 +136,8 @@ class OutboxAdmin(_ReadOnly, model=OutboxEvent):
 def mount_admin(app: Any, engine: Engine, factory: sessionmaker[Session], secret_key: str) -> Admin:
     admin = Admin(app, engine, title="ATIOS admin",
                   authentication_backend=AdminAuth(secret_key, factory))
-    for view in (ClientAdmin, ClientContactAdmin, TeamMemberAdmin, RequestAdmin, TaskAdmin,
+    for view in (ClientAdmin, ClientContactAdmin, MailboxAdmin, TeamMemberAdmin, RequestAdmin,
+                 TaskAdmin,
                  TaskEdgeAdmin, OutboxAdmin):
         admin.add_view(view)
     return admin

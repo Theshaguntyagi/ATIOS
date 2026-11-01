@@ -370,7 +370,9 @@ def build_router(
             raise HTTPException(403, "admins only")
         with factory() as s:
             items = integrations.status(s, settings)
-        return render(request, "settings.html", {"me": m, "items": items, "cfg": settings})
+            boxes = integrations.mailboxes(s)
+        return render(request, "settings.html", {"me": m, "items": items, "cfg": settings,
+                                                 "mailboxes": boxes})
 
     @router.post("/settings/test-message", dependencies=[Depends(check_csrf)])
     def test_message(m: TeamMember = Depends(member)):

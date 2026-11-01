@@ -71,6 +71,25 @@ class ClientContact(Base):
     identity: Mapped[str] = mapped_column(String(320))
 
 
+class Mailbox(Base):
+    """A Gmail mailbox ATIOS polls. With client_id set (one mailbox per client account),
+    every email in it belongs to that client; otherwise the sender is matched."""
+
+    __tablename__ = "mailboxes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    address: Mapped[str] = mapped_column(String(320), unique=True)
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id"), index=True)
+    # "delegated": service account impersonates `address` (GMAIL_SERVICE_ACCOUNT_FILE);
+    # "token": OAuth token file for this mailbox at `token_file`.
+    auth: Mapped[str] = mapped_column(String(16), server_default="delegated")
+    token_file: Mapped[str | None] = mapped_column(String(500))
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default="true")
+    last_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_ingested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+
 class TeamMember(Base):
     __tablename__ = "team_members"
 

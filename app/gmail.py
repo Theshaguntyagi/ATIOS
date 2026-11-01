@@ -12,14 +12,17 @@ import html
 import logging
 import re
 import time
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.enums import Source
 from app.intake import Attachment, InboundMessage, ingest_message
+from app.models import Mailbox
 from app.throttle import throttle
 
 log = logging.getLogger("atios.gmail")
@@ -95,14 +98,25 @@ class PollStats:
     errors: int = 0
 
 
-def poll_once(factory: sessionmaker[Session], gmail: GmailClient) -> PollStats:
+def poll_once(factory: sessionmaker[Session], gmail: GmailClient,
+              mailbox: str | None = None, client_id: int | None = None) -> PollStats:
+    """Ingest every labelled message in one mailbox.
+
+    mailbox: when set, it's recorded on the request and prefixes the idempotency key (Gmail
+    message ids are only unique within a mailbox). client_id: the mailbox's client account;
+    when set it wins over sender matching."""
     stats = PollStats()
     for message_id in gmail.list_to_process():
         stats.seen += 1
         try:
             msg = gmail.get_message(message_id)
+            if mailbox:
+                msg = replace(msg, external_id=f"{mailbox}:{msg.external_id}")
             with factory.begin() as session:
-                request_id = ingest_message(session, msg)
+                kwargs: dict[str, Any] = {"extra": {"mailbox": mailbox}} if mailbox else {}
+                if client_id is not None:
+                    kwargs["client_id"] = client_id
+                request_id = ingest_message(session, msg, **kwargs)
         except Exception:
             stats.errors += 1
             log.exception("failed to ingest gmail message %s", message_id)
@@ -188,23 +202,82 @@ class GmailApiClient:
         ).execute(num_retries=3)
 
 
+def poll_mailboxes(
+    factory: sessionmaker[Session], connect: Callable[[Mailbox], GmailClient],
+    cache: dict[str, GmailClient] | None = None,
+) -> dict[str, PollStats]:
+    """Poll every active mailbox in the DB. One failing mailbox never stops the others; its
+    error is recorded on the mailbox row (shown on /settings)."""
+    cache = {} if cache is None else cache
+    with factory() as s:
+        boxes = list(s.scalars(select(Mailbox).where(Mailbox.is_active.is_(True))
+                               .order_by(Mailbox.id)))
+    results: dict[str, PollStats] = {}
+    for box in boxes:
+        error: str | None = None
+        stats = PollStats()
+        try:
+            client = cache.get(box.address)
+            if client is None:
+                client = cache[box.address] = connect(box)
+            stats = poll_once(factory, client, mailbox=box.address, client_id=box.client_id)
+            if stats.errors:
+                error = f"{stats.errors} message(s) failed; see logs"
+        except Exception as exc:
+            cache.pop(box.address, None)  # reconnect next time
+            error = f"{type(exc).__name__}: {exc}"[:1000]
+            log.exception("mailbox %s failed", box.address)
+        results[box.address] = stats
+        with factory.begin() as s:
+            row = s.get(Mailbox, box.id)
+            row.last_polled_at = datetime.now(UTC)
+            row.last_error = error
+            if stats.ingested:
+                row.last_ingested_at = row.last_polled_at
+    return results
+
+
+def connector(settings: Any) -> Callable[[Mailbox], GmailClient]:
+    def connect(box: Mailbox) -> GmailClient:
+        if box.auth == "token":
+            if not box.token_file:
+                raise RuntimeError("auth=token but no token_file set")
+            return GmailApiClient.from_authorized_user(box.token_file)
+        if not settings.gmail_service_account_file:
+            raise RuntimeError("auth=delegated needs GMAIL_SERVICE_ACCOUNT_FILE")
+        return GmailApiClient.from_service_account(settings.gmail_service_account_file,
+                                                   box.address)
+    return connect
+
+
+def ensure_env_mailbox(factory: sessionmaker[Session], settings: Any) -> None:
+    """Backward compatible single-mailbox setup from env vars (GMAIL_MAILBOX / TOKEN_FILE)."""
+    address = (settings.gmail_mailbox or "").strip().lower()
+    if not address and settings.gmail_token_file:
+        address = "env-token-mailbox"
+    if not address:
+        return
+    with factory.begin() as s:
+        if s.scalar(select(Mailbox).where(Mailbox.address == address)) is None:
+            s.add(Mailbox(address=address,
+                          auth="token" if settings.gmail_token_file else "delegated",
+                          token_file=settings.gmail_token_file or None))
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     from app.config import get_settings
     from app.db import SessionLocal
 
     s = get_settings()
-    if s.gmail_service_account_file and s.gmail_mailbox:
-        gmail = GmailApiClient.from_service_account(s.gmail_service_account_file, s.gmail_mailbox)
-    elif s.gmail_token_file:
-        gmail = GmailApiClient.from_authorized_user(s.gmail_token_file)
-    else:
-        raise SystemExit("Set GMAIL_TOKEN_FILE, or GMAIL_SERVICE_ACCOUNT_FILE + GMAIL_MAILBOX")
+    ensure_env_mailbox(SessionLocal, s)
+    connect, cache = connector(s), {}
+    log.info("gmail poller started")
     while True:
         try:
-            stats = poll_once(SessionLocal, gmail)
-            if stats.seen:
-                log.info("poll: %s", stats)
+            for address, stats in poll_mailboxes(SessionLocal, connect, cache).items():
+                if stats.seen:
+                    log.info("poll %s: %s", address, stats)
         except Exception:
             log.exception("gmail poll failed")
         time.sleep(s.gmail_poll_seconds)

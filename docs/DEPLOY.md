@@ -16,7 +16,22 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod --profile gmail -
 ```
 `migrate` runs `alembic upgrade head` before `web` and the workers start.
 
-## 3. First admin
+## 3. Load your team, accounts and mailboxes
+Ops fills in `docs/ATIOS_setup_template.xlsx` (Team, Accounts, Mailboxes, Contacts,
+Deliverables). Check it, then load it:
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec web \
+  python -m scripts.setup_import /app/secrets/setup.xlsx            # check only
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec web \
+  python -m scripts.setup_import /app/secrets/setup.xlsx --apply
+```
+**One mailbox per client account:** list each mailbox with its client on the Mailboxes tab;
+every email in it is assigned to that account. With many mailboxes, use `auth=delegated`
+(one service account with domain-wide delegation for `gmail.modify`, granted once by the
+Workspace super-admin) instead of a token file per mailbox. The poller reads all active
+mailboxes each minute; per-mailbox status and errors are on `/settings`.
+
+## 3b. First admin (only if not loaded from the sheet)
 ```bash
 docker compose -f docker-compose.prod.yml --env-file .env.prod exec web python -c "
 from app.db import SessionLocal; from app.models import TeamMember; from app.enums import Role, AccessLevel

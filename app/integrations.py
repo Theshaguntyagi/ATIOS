@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.enums import OutboxStatus, Source
-from app.models import LlmCall, OutboxEvent, Request, WebhookDelivery
+from app.models import Client, LlmCall, Mailbox, OutboxEvent, Request, WebhookDelivery
 from app.outbox import EventType
 
 ALERT_EVENTS = (EventType.TASK_READY, EventType.DRAFT_READY, EventType.DECOMPOSITION_FAILED,
@@ -50,6 +50,12 @@ def _outbox(s: Session, types: tuple[str, ...]) -> tuple[datetime | None, str | 
     return sent, err
 
 
+def mailboxes(s: Session) -> list[tuple[Mailbox, str | None]]:
+    return list(s.execute(select(Mailbox, Client.name).outerjoin(Client, Mailbox.client_id ==
+                                                                  Client.id)
+                          .order_by(Mailbox.address)).all())
+
+
 def status(s: Session, settings: Settings) -> list[Integration]:
     base = settings.base_url.rstrip("/")
     alerts_sent, alerts_err = _outbox(s, ALERT_EVENTS)
@@ -58,6 +64,9 @@ def status(s: Session, settings: Settings) -> list[Integration]:
     vn_sent, vn_err = _outbox(s, (EventType.TRANSCRIBE_MEDIA,))
     last_llm = s.scalar(select(func.max(LlmCall.created_at)))
     teams = settings.notify_backend == "teams"
+    boxes = s.scalars(select(Mailbox).where(Mailbox.is_active.is_(True))).all()
+    mailbox_count = len(boxes)
+    mailbox_error = next((f"{b.address}: {b.last_error}" for b in boxes if b.last_error), None)
 
     def latest(*values: datetime | None) -> datetime | None:
         present = [v for v in values if v is not None]
@@ -77,10 +86,11 @@ def status(s: Session, settings: Settings) -> list[Integration]:
                     "Interactivity + message shortcut (callback id send_to_atios)",
                     [("Interactivity request URL", f"{base}/slack/interactions")],
                     _last_request(s, Source.SLACK)),
-        Integration("Gmail intake", bool(settings.gmail_token_file or (
-            settings.gmail_service_account_file and settings.gmail_mailbox)),
-            f"Label ATIOS/Process · poll every {int(settings.gmail_poll_seconds)}s",
-            [], _last_request(s, Source.GMAIL)),
+        Integration("Gmail intake", bool(settings.gmail_token_file or
+                                         settings.gmail_service_account_file),
+                    f"{mailbox_count} mailbox(es) · label ATIOS/Process · poll every "
+                    f"{int(settings.gmail_poll_seconds)}s",
+                    [], _last_request(s, Source.GMAIL), mailbox_error),
         Integration("AI breakdown (gateway)", bool(settings.llm_base_url and settings.llm_model),
                     f"Model: {settings.llm_model or '—'}", [], last_llm),
         Integration("Jira", bool(settings.jira_site and settings.jira_api_token),

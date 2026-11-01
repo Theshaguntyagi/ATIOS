@@ -23,6 +23,19 @@
   {% endfor %}
 </table>
 
+<h2>Mailboxes</h2>
+<p class="muted">One per client account, or shared. Add or change them in <a href="/admin/mailbox/list">Admin → Mailboxes</a>.</p>
+{% if mailboxes %}<table>
+  <tr><th>Mailbox</th><th>Client account</th><th>Access</th><th>Active</th><th>Last checked</th><th>Last request</th><th>Problem</th></tr>
+  {% for b, cname in mailboxes %}
+  <tr><td><code>{{ b.address }}</code></td><td>{{ cname or 'Any (match by sender)' }}</td><td class="muted">{{ b.auth }}</td>
+    <td>{% if b.is_active %}<span class="pill done">yes</span>{% else %}<span class="pill blocked">no</span>{% endif %}</td>
+    <td class="muted">{{ b.last_polled_at.strftime('%d %b %H:%M') if b.last_polled_at else 'never' }}</td>
+    <td class="muted">{{ b.last_ingested_at.strftime('%d %b %H:%M') if b.last_ingested_at else '—' }}</td>
+    <td class="muted">{{ (b.last_error or '—')[:160] }}</td></tr>
+  {% endfor %}
+</table>{% else %}<p class="muted">No mailboxes yet.</p>{% endif %}
+
 <h2>Runtime settings</h2>
 <table>
   <tr><td>Environment</td><td>{{ cfg.env }}</td></tr>

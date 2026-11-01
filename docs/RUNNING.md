@@ -15,10 +15,10 @@ uv run alembic upgrade head
 ## 2. Try it with demo data (no credentials needed)
 ```powershell
 uv run python -m scripts.seed_demo --reset   # sample team, client, emails, AI draft
-uv run uvicorn app.main:app --reload         # keep this window open
+uv run uvicorn app.main:app --reload --port 8100   # keep this window open
 ```
-`.env` must contain `DEV_LOGIN=true`. Open http://localhost:8000 and sign in with
-`http://localhost:8000/auth/dev-login?email=<one of these>`:
+`.env` must contain `DEV_LOGIN=true`. Open http://localhost:8100 and sign in with
+`http://localhost:8100/auth/dev-login?email=<one of these>`:
 
 | Email | Who | What to try |
 |---|---|---|

@@ -14,7 +14,7 @@ Later: Jinja + HTMX UI, SQLAdmin for setup data, Slack Bolt, S3, LLM via Bifrost
 - Tests (need compose Postgres): `uv run pytest`
 - Lint: `uv run ruff check .`
 - Re-export frozen contract after changing app/contracts.py: `uv run python -m app.contracts`
-- Web app: `uv run uvicorn app.main:app --reload` (admin at /admin, dev login at
+- Web app: `uv run uvicorn app.main:app --reload --port 8100` (8000 is used by another project) (admin at /admin, dev login at
   /auth/dev-login?email=... when DEV_LOGIN=true)
 - Outbox worker (Slack): `uv run python -m app.worker`
 - Gmail poller: `uv run python -m app.gmail`

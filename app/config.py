@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     max_upload_mb: int = 25
 
     # Public URL of the app, used in links inside Slack messages.
-    base_url: str = "http://localhost:8000"
+    base_url: str = "http://localhost:8100"
 
     # Where alerts go: "slack" (DMs, needs SLACK_BOT_TOKEN) or "teams" (one channel via an
     # incoming-webhook/Workflows URL; alerts name the person they're for — webhooks can't DM).

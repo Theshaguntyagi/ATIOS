@@ -19,8 +19,10 @@ Later: Jinja + HTMX UI, SQLAdmin for setup data, Slack Bolt, S3, LLM via Bifrost
 - Outbox worker (Slack): `uv run python -m app.worker`
 - Gmail poller: `uv run python -m app.gmail`
 - LLM decomposition worker: `uv run python -m app.decompose`
-- Demo data (no credentials needed): `uv run python -m scripts.seed_demo`, then
-  `/auth/dev-login?email=amy@demo.local` (AM), `cy@demo.local`, `dee@demo.local`, ...
+- Demo data (no credentials needed): `uv run python -m scripts.seed_demo --reset`, then open
+  `/login` and pick a person (AM, specialist, ops lead, admin each get their own workspace)
+- UI: `app/static/atios.css` design system + `app/ui.py` (workspace per role, nav, helpers).
+  Each page template imports `icon` from `_icons.html` itself.
 
 ## Layout
 - `app/state_machine.py` task lifecycle (only status writer) · `app/contracts.py` frozen payload

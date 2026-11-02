@@ -1,43 +1,84 @@
 {% extends "base.html" %}
-{% block title %}AI quality · ATIOS{% endblock %}
+{% from "_icons.html" import icon %}
+{% block title %}Clients & AI lessons · ATIOS{% endblock %}
 {% block content %}
-<p class="muted"><a href="/ops">← Ops</a></p>
-<h1>AI quality and playbooks</h1>
-<p class="muted">Turn what the AI gets wrong into lessons. Lessons are added to every future prompt for that client.</p>
-
-<h2>Playbooks</h2>
-{% for c in clients %}
-<div class="card" id="client-{{ c.id }}">
-  <div class="row"><strong>{{ c.name }}</strong>
-    {% if c.id in stale %}<span class="pill blocked">review due (every {{ review_days }} days)</span>{% elif c.playbook_reviewed_at %}<span class="pill done">reviewed {{ c.playbook_reviewed_at.strftime('%d %b') }}</span>{% else %}<span class="pill">new: first review due within {{ review_days }} days</span>{% endif %}
-    <form method="post" action="/clients/{{ c.id }}/playbook-reviewed"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Mark playbook reviewed</button></form>
-    {% if me.access_level.value == 'admin' %}<a href="/admin/client/edit/{{ c.id }}">Edit rules &amp; templates</a>{% endif %}
+<header class="page-head">
+  <div>
+    <h1>Clients &amp; AI lessons</h1>
+    <p class="sub">Turn what the AI gets wrong into lessons. Lessons are added to every future breakdown for that client.</p>
   </div>
-  {% for name, problem in problems.get(c.id, {}).items() %}<div class="errors" style="margin:6px 0">Template <strong>{{ name }}</strong> is ignored until fixed: {{ problem }}</div>{% endfor %}
-  {% set lessons = (c.playbook or {}).get('lessons', []) %}
-  {% if lessons %}<ul>{% for l in lessons %}<li>{{ l }}
-    <form method="post" action="/clients/{{ c.id }}/lessons" style="display:inline"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="remove" value="{{ loop.index0 }}"><button class="danger" style="padding:0 6px">×</button></form></li>{% endfor %}</ul>
-  {% else %}<p class="muted">No lessons yet.</p>{% endif %}
-  <form method="post" action="/clients/{{ c.id }}/lessons" class="row">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input name="lesson" placeholder="e.g. Every web page needs a QA task on mobile" style="max-width:520px" required>
-    <button class="secondary">Add lesson</button>
-  </form>
+</header>
+
+<section class="stack" aria-labelledby="pb-h" style="gap:12px">
+  <h2 id="pb-h" class="section-title">Playbooks</h2>
+  {% for c in clients %}
+  <div class="card stack" id="client-{{ c.id }}" style="gap:12px">
+    <div class="spread">
+      <div class="row">
+        <h3 style="font-size:16px">{{ c.name }}</h3>
+        {% if c.id in stale %}<span class="pill amber">Review due (every {{ review_days }} days)</span>
+        {% elif c.playbook_reviewed_at %}<span class="pill green">Reviewed {{ c.playbook_reviewed_at.strftime('%d %b') }}</span>
+        {% else %}<span class="pill gray">New: first review due within {{ review_days }} days</span>{% endif %}
+      </div>
+      {% if c.id in editable %}
+      <div class="row">
+        {% if me.access_level.value == 'admin' %}<a class="small strong" href="/admin/client/edit/{{ c.id }}">Edit rules &amp; templates</a>{% endif %}
+        <form method="post" action="/clients/{{ c.id }}/playbook-reviewed"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-sm">Mark playbook reviewed</button></form>
+      </div>
+      {% endif %}
+    </div>
+    {% if (c.playbook or {}).get('rules') %}<p class="small" style="margin:0;color:var(--ink-2)">{{ c.playbook.get('rules') }}</p>{% endif %}
+    {% for name, problem in problems.get(c.id, {}).items() %}
+      <div class="banner bad">{{ icon('alert', 18) }}<span class="grow">Template <strong>{{ name }}</strong> is ignored until fixed: {{ problem }}</span></div>
+    {% endfor %}
+    {% set lessons = (c.playbook or {}).get('lessons', []) %}
+    {% if lessons %}
+    <ul class="stack" style="margin:0;padding:0;list-style:none;gap:6px">
+      {% for l in lessons %}
+      <li class="row small" style="gap:8px;color:var(--ink-2)"><span class="dot green"></span><span style="flex:1">{{ l }}</span>
+        {% if c.id in editable %}<form method="post" action="/clients/{{ c.id }}/lessons"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="remove" value="{{ loop.index0 }}"><button class="icon-btn" aria-label="Remove lesson">{{ icon('x', 16) }}</button></form>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="small faint" style="margin:0">No lessons yet.</p>{% endif %}
+    {% if c.id in editable %}
+    <form method="post" action="/clients/{{ c.id }}/lessons" class="inline-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="field" style="flex:1 1 360px"><span class="sr-only">New lesson</span><input name="lesson" placeholder="e.g. Every web page needs a QA task on mobile" required></label>
+      <button class="btn">Add lesson</button>
+    </form>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="card empty">No clients yet.</div>
+  {% endfor %}
+</section>
+
+<div class="cols">
+  <section class="card-flush col-half" aria-labelledby="fail-h">
+    <div class="card-head"><h2 id="fail-h">Why breakdowns failed</h2></div>
+    {% if quality.failed %}
+      <div style="padding:12px 20px" class="stack">
+        {% for r, n in quality.reasons %}<div class="spread small"><span>{{ r }}</span><span class="pill red pill-sm">{{ n }}</span></div>{% endfor %}
+      </div>
+      {% for req, cname in quality.failed %}
+      <div class="grid-row" style="grid-template-columns:70px minmax(0,1fr) minmax(0,2fr)">
+        <a class="strong small" href="/requests/{{ req.id }}">#{{ req.id }}</a><span class="small">{{ cname or 'Unmatched' }}</span><span class="small muted">{{ (req.failure_reason or '')[:160] }}</span>
+      </div>
+      {% endfor %}
+    {% else %}<div class="empty">No failed breakdowns.</div>{% endif %}
+  </section>
+
+  <section class="card-flush col-half" aria-labelledby="edit-h">
+    <div class="card-head"><h2 id="edit-h">Drafts the AM heavily rewrote</h2></div>
+    {% for e in quality.edited %}
+      <div style="padding:14px 20px;border-top:1px solid var(--line-soft)" class="stack">
+        <span class="small"><a class="strong" href="/requests/{{ e.request.id }}">#{{ e.request.id }}</a> · {{ e.client }}</span>
+        <div class="row" style="align-items:flex-start;gap:20px">
+          <div style="flex:1 1 200px"><span class="tiny strong faint">AI proposed</span><ul class="small" style="margin:4px 0 0;padding-left:18px">{% for t in e.planned %}<li>{{ t }}</li>{% endfor %}</ul></div>
+          <div style="flex:1 1 200px"><span class="tiny strong faint">AM dispatched</span><ul class="small" style="margin:4px 0 0;padding-left:18px">{% for t in e.final %}<li>{{ t }}</li>{% endfor %}</ul></div>
+        </div>
+      </div>
+    {% else %}<div class="empty">No heavily edited drafts.</div>{% endfor %}
+  </section>
 </div>
-{% else %}<p class="muted">No clients you manage.</p>{% endfor %}
-
-<h2>Why breakdowns failed</h2>
-{% if quality.reasons %}<table><tr><th>Reason</th><th>Count</th></tr>{% for r, n in quality.reasons %}<tr><td>{{ r }}</td><td>{{ n }}</td></tr>{% endfor %}</table>
-<table style="margin-top:8px"><tr><th>Request</th><th>Client</th><th>Detail</th></tr>
-{% for req, cname in quality.failed %}<tr><td><a href="/requests/{{ req.id }}">#{{ req.id }}</a></td><td>{{ cname or 'Unmatched' }}</td><td class="muted">{{ (req.failure_reason or '')[:200] }}</td></tr>{% endfor %}</table>
-{% else %}<p class="muted">No failed breakdowns.</p>{% endif %}
-
-<h2>Drafts the AM heavily rewrote</h2>
-{% for e in quality.edited %}
-<div class="card"><a href="/requests/{{ e.request.id }}">#{{ e.request.id }}</a> · {{ e.client }}
-  <div class="row" style="align-items:flex-start">
-    <div style="flex:1"><div class="muted">AI proposed</div><ul>{% for t in e.planned %}<li>{{ t }}</li>{% endfor %}</ul></div>
-    <div style="flex:1"><div class="muted">AM dispatched</div><ul>{% for t in e.final %}<li>{{ t }}</li>{% endfor %}</ul></div>
-  </div></div>
-{% else %}<p class="muted">No heavily edited drafts.</p>{% endfor %}
 {% endblock %}

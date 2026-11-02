@@ -1,45 +1,44 @@
-<!doctype html>
+{% from "_icons.html" import icon %}<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}ATIOS{% endblock %}</title>
 {% if csrf %}<meta name="csrf" content="{{ csrf }}">{% endif %}
-<style>
-  :root { --fg:#1f2937; --muted:#6b7280; --line:#e5e7eb; --bg:#f9fafb; --accent:#2563eb; --bad:#b91c1c; }
-  * { box-sizing: border-box; }
-  body { margin:0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--fg); background:var(--bg); }
-  header { background:#fff; border-bottom:1px solid var(--line); padding:10px 20px; display:flex; gap:16px; align-items:center; }
-  header .brand { font-weight:700; }
-  header nav { display:flex; gap:14px; flex:1; }
-  main { max-width:1100px; margin:20px auto; padding:0 16px; }
-  a { color:var(--accent); text-decoration:none; } a:hover { text-decoration:underline; }
-  h1 { font-size:22px; margin:0 0 12px; } h2 { font-size:17px; margin:24px 0 8px; }
-  .card { background:#fff; border:1px solid var(--line); border-radius:8px; padding:14px 16px; margin-bottom:14px; }
-  table { width:100%; border-collapse:collapse; background:#fff; }
-  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { font-size:12px; text-transform:uppercase; color:var(--muted); letter-spacing:.03em; }
-  .muted { color:var(--muted); }
-  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; background:#eef2ff; color:#3730a3; }
-  .pill.blocked { background:#fef3c7; color:#92400e; } .pill.done { background:#dcfce7; color:#166534; }
-  .pill.failed { background:#fee2e2; color:var(--bad); }
-  .errors { background:#fef2f2; border:1px solid #fecaca; color:var(--bad); border-radius:8px; padding:10px 14px; }
-  input, select, textarea { font:inherit; padding:5px 7px; border:1px solid #d1d5db; border-radius:6px; width:100%; }
-  textarea { min-height:38px; }
-  button { font:inherit; padding:7px 14px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
-  button.secondary { background:#fff; color:var(--accent); }
-  button.danger { background:#fff; color:var(--bad); border-color:var(--bad); }
-  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
-  pre.email { white-space:pre-wrap; background:#f3f4f6; padding:10px; border-radius:6px; max-height:320px; overflow:auto; }
-  .draft td input, .draft td select, .draft td textarea { min-width:70px; }
-</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/atios.css">
 </head>
-<body>
-<header>
-  <span class="brand">ATIOS</span>
-  <nav><a href="/">My work</a>{% if me and me.access_level.value in ('am', 'admin') %}<a href="/ops">Ops</a>{% endif %}{% if me and me.access_level.value == 'admin' %}<a href="/admin/">Admin</a><a href="/settings">Settings</a>{% endif %}</nav>
-  {% if me %}<span class="muted">{{ me.name }}</span> <a href="/auth/logout">Sign out</a>{% endif %}
-</header>
-<main>{% block content %}{% endblock %}</main>
+<body class="ws-{{ ws or 'am' }}">
+{% if me %}
+<div class="app">
+  <nav class="sidebar" aria-label="{{ WORKSPACES[ws] }} workspace">
+    <a class="brand" href="/">
+      <span class="brand-mark" style="color:#FFFFFF">{{ icon('logo') }}</span>
+      <span><span class="brand-name">ATIOS</span><span class="brand-ws">{{ WORKSPACES[ws] }}</span></span>
+    </a>
+    <div class="nav">
+      {% for item in nav %}
+        {% if item.section %}<div class="nav-label">{{ item.section }}</div>{% endif %}
+        <a href="{{ item.href }}" class="{{ 'active' if item.href == active_href }}"{% if item.href == active_href %} aria-current="page"{% endif %}>
+          {{ icon(item.icon) }}<span class="grow">{{ item.label }}</span>
+          {% if item.badge %}<span class="nav-badge">{{ item.badge }}</span>{% endif %}
+        </a>
+      {% endfor %}
+    </div>
+    <div class="me">
+      <span class="avatar solid">{{ initials(me.name) }}</span>
+      <span style="flex:1;min-width:0"><span class="me-name">{{ me.name }}</span><span class="me-role">{{ ROLE_LABELS.get(me.role.value, '') if ws == 'spec' else WORKSPACES[ws] }}</span></span>
+      <a href="/auth/logout" aria-label="Sign out" title="Sign out">{{ icon('logout') }}</a>
+    </div>
+  </nav>
+  <main class="main{{ ' narrow' if narrow }}" id="main">
+    {% block content %}{% endblock %}
+  </main>
+</div>
+{% else %}
+  {% block bare %}{% endblock %}
+{% endif %}
 </body>
 </html>

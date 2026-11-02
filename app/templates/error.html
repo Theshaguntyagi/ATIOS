@@ -1,6 +1,12 @@
 {% extends "base.html" %}
 {% block title %}{{ status }} · ATIOS{% endblock %}
-{% block content %}
-<h1>{{ title }}</h1>
-<div class="card"><p>{{ detail }}</p><p><a href="javascript:history.back()">Go back</a> · <a href="/">My work</a></p></div>
+{% block bare %}
+<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px">
+  <div class="card stack" style="max-width:520px;width:100%;gap:14px">
+    <span class="section-title">Error {{ status }}</span>
+    <h1 style="font-size:24px">{{ title }}</h1>
+    <p style="margin:0;color:var(--ink-2)">{{ detail }}</p>
+    <div class="row"><a class="btn" href="javascript:history.back()">Go back</a><a class="btn btn-primary" href="/">My workspace</a></div>
+  </div>
+</div>
 {% endblock %}

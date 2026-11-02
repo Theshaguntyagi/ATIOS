@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Sign in · ATIOS{% endblock %}
+{% block bare %}
+<div class="signin">
+  <section class="signin-hero">
+    <div class="row" style="gap:12px">
+      <span class="brand-mark" style="width:40px;height:40px;border-radius:10px;background:var(--blue);color:#FFFFFF">{{ icon('logo', 22) }}</span>
+      <span style="font-size:20px;font-weight:700">ATIOS</span>
+    </div>
+    <div class="stack" style="gap:20px;max-width:520px">
+      <h1>Client requests in.<br>Ready work out.</h1>
+      <p>Emails, calls and WhatsApp notes become approved task chains. Each person sees only the work they can start now, and finished work hands off on its own.</p>
+    </div>
+    <div class="row" style="gap:32px;color:var(--side-muted);font-size:13px">
+      <span>Gmail · WhatsApp · Fireflies · Slack</span><span>Jira sync</span>
+    </div>
+  </section>
+
+  <section class="signin-panel">
+    <div class="stack" style="gap:8px">
+      <h2 style="font-size:26px">Sign in</h2>
+      <p class="muted" style="margin:0">Use your company Google account. You land in the workspace for your role.</p>
+    </div>
+    {% if google_enabled %}
+      <a class="btn btn-lg btn-block" href="/auth/login">{{ icon('google') }} Continue with Google</a>
+    {% else %}
+      <div class="banner info"><span class="grow">Google sign-in isn't connected yet. An admin adds it on the Integrations page.</span></div>
+    {% endif %}
+
+    {% if groups %}
+      <div class="row" style="gap:12px;color:var(--muted);font-size:13px">
+        <span style="flex:1;height:1px;background:var(--line)"></span><span>Local demo: sign in as</span><span style="flex:1;height:1px;background:var(--line)"></span>
+      </div>
+      <div class="ws-grid">
+        {% for key, label, color, hint, people in groups %}
+        <div class="ws-card">
+          <h3><span class="ws-key" style="background:{{ color }}"></span>{{ label }}</h3>
+          <span class="small muted">{{ hint }}</span>
+          <div class="people">
+            {% for p in people %}<a href="/auth/dev-login?email={{ p.email | urlencode }}" style="color:{{ color }}">{{ p.name }}</a>{% else %}<span class="small faint">No one yet</span>{% endfor %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    {% elif not google_enabled %}
+      <p class="small muted" style="margin:0">Dev login is off. Set <code>DEV_LOGIN=true</code> in <code>.env</code> for local demos.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

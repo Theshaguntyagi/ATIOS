@@ -1,86 +1,164 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}{{ task.title }} · ATIOS{% endblock %}
 {% block content %}
-<p class="muted"><a href="/">← My work</a></p>
-<h1>{{ task.title }}</h1>
-<div class="card">
-  <div class="row">
-    <span class="pill {{ 'blocked' if task.status.value == 'blocked' else ('done' if task.status.value == 'done' else '') }}">{{ STATUS_LABELS[task.status] }}</span>
-    <span class="muted">{{ task.role.value | replace('_', ' ') }}</span>
-    <span class="muted">· {{ assignee.name if assignee else 'Unassigned' }}</span>
-    {% if task.estimated_hours is not none %}<span class="muted">· {{ task.estimated_hours.normalize() }} h</span>{% endif %}
-    {% if client %}<span class="muted">· {{ client.name }}</span>{% endif %}
+{% set prio = req.priority.value if req.priority else 'low' %}
+{% set due, urgent = due_text(task.due_date) %}
+<div class="stack">
+  <a class="back" href="{{ back_href }}">← {{ back_label }}</a>
+  <div class="row" style="gap:10px">
+    <span class="pill pill-sm {{ prio }}">{{ prio | capitalize }}</span>
+    <span class="meta-line">{{ client.name if client else 'Internal' }}{% if req.summary %} · {{ req.summary }}{% endif %}{% if step_of %} · step {{ step_of[0] }} of {{ step_of[1] }}{% endif %}</span>
   </div>
-  {% if task.description %}<p>{{ task.description }}</p>{% endif %}
-  <p class="muted">Request: {{ req.summary or '' }}</p>
-  {% if task.jira_key %}
-  <p class="muted">Tracked in Jira as <strong>{{ task.jira_key }}</strong>. Change its status in Jira; it syncs here automatically.</p>
-  {% elif actions %}
-  <div class="row">
-    {% for value, label in actions %}
-    <form method="post" action="/tasks/{{ task.id }}/status">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="to" value="{{ value }}">
-      {% if task.status.value == 'done' %}<button class="secondary">Reopen</button>
-      {% else %}<button class="{{ 'secondary' if value == 'ready' else '' }}">{{ label }}</button>{% endif %}
-    </form>
-    {% endfor %}
-  </div>
-  {% elif task.status.value == 'blocked' %}
-  <p class="muted">Waiting on {{ task.remaining_parents }} task(s) to finish.</p>
-  {% endif %}
+  <h1 style="font-size:28px">{{ task.title }}</h1>
 </div>
 
-<h2>Depends on</h2>
-{% if parents %}<table>{% for p in parents %}<tr><td><a href="/tasks/{{ p.id }}">{{ p.title }}</a></td><td><span class="pill">{{ STATUS_LABELS[p.status] }}</span></td></tr>{% endfor %}</table>
-{% else %}<p class="muted">Nothing.</p>{% endif %}
-
-<h2>Unlocks</h2>
-{% if children %}<table>{% for c in children %}<tr><td><a href="/tasks/{{ c.id }}">{{ c.title }}</a></td><td><span class="pill">{{ STATUS_LABELS[c.status] }}</span></td></tr>{% endfor %}</table>
-{% else %}<p class="muted">Nothing.</p>{% endif %}
-
-<h2 id="files">Files</h2>
-{% if files %}<table>{% for f in files %}<tr><td><a href="/attachments/{{ f.id }}">{{ f.original_name }}</a></td>
-  <td class="muted">{{ (f.size_bytes / 1024) | round(1) }} KB</td><td class="muted">{{ f.created_at.strftime('%d %b %H:%M') }}</td></tr>{% endfor %}</table>
-{% else %}<p class="muted">No files yet.</p>{% endif %}
-{% if can_upload %}
-<form method="post" action="/tasks/{{ task.id }}/attachments" enctype="multipart/form-data" class="row card">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <input type="file" name="file" required style="max-width:360px">
-  <button class="secondary">Upload (max {{ max_upload_mb }} MB)</button>
-</form>
+{% if task.status.value in ('ready', 'in_progress', 'in_review', 'done') %}
+<ol class="stepper" aria-label="Status">
+  {% for key, label in [('ready','Ready to start'),('in_progress','In progress'),('in_review','In review'),('done','Done')] %}
+    <li class="{{ 'reached' if loop.index0 <= stage }}{{ ' current' if loop.index0 == stage }}"{% if loop.index0 == stage %} aria-current="step"{% endif %}><span class="bar"></span>{{ label }}</li>
+  {% endfor %}
+</ol>
 {% endif %}
 
-<h2 id="time">Time · {{ logged_hours.normalize() }} h logged{% if task.estimated_hours is not none %} of {{ task.estimated_hours.normalize() }} h estimated{% endif %}</h2>
-{% if task.due_date %}<p class="muted">Due {{ task.due_date }}</p>{% endif %}
-{% if time_entries %}<table>{% for e in time_entries %}<tr><td>{{ names.get(e.member_id, '') }}</td><td>{{ e.hours.normalize() }} h</td><td class="muted">{{ e.note }}</td><td class="muted">{{ e.created_at.strftime('%d %b') }}</td></tr>{% endfor %}</table>{% endif %}
-{% if task.jira_key %}<p class="muted">Tracked in Jira as {{ task.jira_key }}: {{ jira_hours | round(2) }} h synced from worklogs{% if task.remaining_estimate_hours is not none %} · {{ task.remaining_estimate_hours.normalize() }} h remaining (Jira estimate){% endif %}.</p>
-{% elif can_upload %}
-<form method="post" action="/tasks/{{ task.id }}/time" class="row card">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <input name="hours" placeholder="Hours, e.g. 1.5" required style="max-width:140px">
-  <input name="note" placeholder="Note (optional)" style="max-width:320px">
-  <button class="secondary">Log time</button>
-</form>
+{% if task.status.value == 'blocked' %}
+<div class="banner info" role="status">{{ icon('lock', 20) }}<span class="grow"><strong>Waiting on {{ task.remaining_parents }} task{{ 's' if task.remaining_parents != 1 }}.</strong> It moves to the assignee's queue automatically when they're done.</span></div>
+{% elif task.status.value == 'draft' %}
+<div class="banner info" role="status"><span class="grow"><strong>Draft.</strong> This task starts once the account manager approves the plan.</span>{% if can_manage %}<a href="/requests/{{ req.id }}">Review plan →</a>{% endif %}</div>
+{% elif task.status.value == 'done' and children %}
+<div class="banner ok" role="status">{{ icon('check', 20, 2.2) }}<span class="grow"><strong>Done.</strong> {% for c in children %}{{ names.get(c.assignee_id, 'Unassigned') }} ({{ c.title }}){{ ', ' if not loop.last }}{% endfor %} {{ 'was' if children | length == 1 else 'were' }} notified when this unblocked them.</span><a href="/">Next task →</a></div>
 {% endif %}
 
-<h2 id="comments">Comments</h2>
-{% for c, author in comments %}
-<div class="card"><strong>{{ author.name }}</strong> <span class="muted">· {{ c.created_at.strftime('%d %b %H:%M') }}</span>
-  <div style="white-space:pre-wrap">{{ c.body }}</div></div>
-{% else %}<p class="muted">No comments yet.</p>{% endfor %}
-<form method="post" action="/tasks/{{ task.id }}/comments" class="card">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <textarea name="body" required placeholder="Add a comment"></textarea>
-  <div style="margin-top:8px"><button class="secondary">Comment</button></div>
-</form>
+<div class="cols">
+  <div class="col-main">
+    <section class="card stack" aria-labelledby="brief-h" style="gap:12px">
+      <h2 id="brief-h">Brief</h2>
+      <p style="margin:0;font-size:14px;line-height:1.65;color:var(--ink-2);white-space:pre-line">{{ task.description or req.summary or 'No extra notes. See the original request.' }}</p>
+      {% if can_manage %}<a class="small strong" href="/requests/{{ req.id }}">View the client's original request →</a>{% endif %}
+    </section>
 
-<h2>History</h2>
-{% if history %}<table>{% for h in history %}<tr>
-  <td class="muted" style="width:140px">{{ h.at.strftime('%d %b %H:%M') }}</td>
-  <td>{{ actor_name(h.actor) }}</td>
-  <td>{% if h.action == 'status_changed' %}{{ h.data.get('from', '') | replace('_', ' ') }} → {{ h.data.get('to', '') | replace('_', ' ') }}{% if h.data.get('because_of_task') %} <span class="muted">(after task #{{ h.data.get('because_of_task') }})</span>{% endif %}
-      {% elif h.action == 'file_attached' %}attached {{ h.data.get('name') }}{% else %}{{ h.action | replace('_', ' ') }}{% endif %}</td>
-</tr>{% endfor %}</table>
-{% else %}<p class="muted">No history yet.</p>{% endif %}
+    <section class="card stack" aria-labelledby="files-h" id="files" style="gap:14px">
+      <h2 id="files-h">Deliverables</h2>
+      {% for f in files %}
+      <div class="row" style="padding:12px;border:1px solid var(--line);border-radius:10px;gap:12px">
+        <span class="src manual" style="background:var(--accent-soft);color:var(--accent)">{{ icon('file') }}</span>
+        <span style="flex:1;min-width:0"><span class="row-title" style="font-weight:500">{{ f.original_name }}</span><span class="tiny faint">{{ '%.0f' % (f.size_bytes / 1024) }} KB · {{ names.get(f.uploaded_by, '') }} · {{ ago(f.created_at) }}</span></span>
+        <a class="small strong" href="/attachments/{{ f.id }}">Download</a>
+      </div>
+      {% else %}
+      <p class="small faint" style="margin:0">No files yet.</p>
+      {% endfor %}
+      {% if can_upload %}
+      <form method="post" action="/tasks/{{ task.id }}/attachments" enctype="multipart/form-data" class="dropzone">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <span style="color:var(--accent)">{{ icon('upload', 22) }}</span>
+        <label for="file-input"><strong style="color:var(--accent)">Choose a file</strong> to attach</label>
+        <input id="file-input" type="file" name="file" required>
+        <span class="tiny faint">Up to {{ max_upload_mb }} MB</span>
+        <button class="btn btn-sm">Upload</button>
+      </form>
+      {% endif %}
+    </section>
+
+    <section class="card stack" aria-labelledby="comments-h" id="comments" style="gap:16px">
+      <h2 id="comments-h">Comments</h2>
+      {% for c, author in comments %}
+      <div class="comment">
+        <span class="avatar">{{ initials(author.name) }}</span>
+        <div class="stack" style="gap:4px">
+          <span class="small"><strong>{{ author.name }}</strong> <span class="faint">· {{ ago(c.created_at) }}</span></span>
+          <span style="font-size:14px;color:var(--ink-2);line-height:1.55;white-space:pre-wrap">{{ c.body }}</span>
+        </div>
+      </div>
+      {% else %}
+      <p class="small faint" style="margin:0">No comments yet.</p>
+      {% endfor %}
+      <form method="post" action="/tasks/{{ task.id }}/comments" class="stack" style="gap:8px">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="field"><span>Add a comment</span><textarea name="body" rows="2" required placeholder="Write a comment"></textarea></label>
+        <div><button class="btn btn-sm">Comment</button></div>
+      </form>
+    </section>
+
+    <details class="card">
+      <summary>History · {{ history | length }} event{{ 's' if history | length != 1 }}</summary>
+      <ul class="history" style="margin-top:12px">
+        {% for h in history %}
+        <li><span class="faint">{{ h.at.strftime('%d %b %H:%M') }}</span><span>{{ actor_name(h.actor) }}</span>
+          <span>{% if h.action == 'status_changed' %}{{ h.data.get('from', '') | replace('_', ' ') }} → {{ h.data.get('to', '') | replace('_', ' ') }}{% if h.data.get('because_of_task') %} <span class="faint">(after task #{{ h.data.get('because_of_task') }})</span>{% endif %}
+            {% elif h.action == 'file_attached' %}attached {{ h.data.get('name') }}
+            {% elif h.action == 'time_logged' %}logged {{ h.data.get('hours') }} h
+            {% else %}{{ h.action | replace('_', ' ') }}{% endif %}</span></li>
+        {% else %}<li><span class="faint">No history yet.</span></li>{% endfor %}
+      </ul>
+    </details>
+  </div>
+
+  <aside class="col-side">
+    <section class="card stack" aria-labelledby="action-h" style="gap:12px">
+      <h2 id="action-h" class="section-title">Status: {{ STATUS_LABELS[task.status] }}</h2>
+      {% if task.jira_key %}
+        <p class="small" style="margin:0;color:var(--ink-2)">Tracked in Jira as <strong>{{ task.jira_key }}</strong>. Change its status in Jira; it syncs here automatically.</p>
+      {% elif actions %}
+        {% for value, label, primary in actions %}
+        <form method="post" action="/tasks/{{ task.id }}/status">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="to" value="{{ value }}">
+          <button class="btn btn-block{{ ' btn-primary btn-lg' if primary }}">{{ label }}</button>
+        </form>
+        {% endfor %}
+        <span class="small muted">{{ hint }}</span>
+      {% else %}
+        <span class="small muted">{{ hint }}</span>
+      {% endif %}
+    </section>
+
+    <section class="card stack" aria-labelledby="chain-h" style="gap:10px">
+      <h2 id="chain-h" class="section-title">Chain</h2>
+      {% if parents %}
+        <span class="tiny strong faint">Waits for</span>
+        {% for p in parents %}
+        <a href="/tasks/{{ p.id }}" class="row small" style="gap:8px;color:var(--ink-2)">
+          {% if p.status.value == 'done' %}<span class="ok-text">{{ icon('check', 16, 2.2) }}</span>{% else %}<span class="dot amber"></span>{% endif %}
+          {{ p.title }} · {{ names.get(p.assignee_id, 'Unassigned') }}
+        </a>
+        {% endfor %}
+      {% else %}
+        <span class="row small" style="gap:8px;color:var(--ink-2)"><span class="ok-text">{{ icon('check', 16, 2.2) }}</span>Nothing to wait for</span>
+      {% endif %}
+      <span class="tiny strong faint">Unlocks when done</span>
+      {% for c in children %}
+        <a href="/tasks/{{ c.id }}" class="row small" style="gap:8px;color:var(--ink-2)"><span class="dot{{ ' green' if c.status.value != 'blocked' }}"></span>{{ c.title }} · {{ names.get(c.assignee_id, 'Unassigned') }}</a>
+      {% else %}
+        <span class="small faint">This is the last step.</span>
+      {% endfor %}
+    </section>
+
+    <section class="card stack" aria-labelledby="time-h" id="time" style="gap:12px">
+      <h2 id="time-h" class="section-title">Time</h2>
+      <div class="row" style="gap:6px;align-items:baseline"><span style="font-size:22px;font-weight:700">{{ hours(logged_hours) }} logged</span>{% if task.estimated_hours is not none %}<span class="small muted">of {{ hours(task.estimated_hours) }} estimated</span>{% endif %}</div>
+      {% if task.estimated_hours %}<div class="meter"><div class="accent" style="width:{{ [100, (logged_hours / task.estimated_hours * 100) | round | int] | min }}%"></div></div>{% endif %}
+      {% if task.jira_key %}
+        <span class="small muted">{{ hours(jira_hours) }} synced from Jira worklogs{% if task.remaining_estimate_hours is not none %} · {{ hours(task.remaining_estimate_hours) }} remaining (Jira estimate){% endif %}.</span>
+      {% elif can_upload %}
+        <form method="post" action="/tasks/{{ task.id }}/time" class="inline-form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label class="field" style="flex:0 0 90px"><span>Hours</span><input name="hours" required placeholder="1.5"></label>
+          <label class="field" style="flex:1 1 120px"><span>Note</span><input name="note" placeholder="Optional"></label>
+          <button class="btn">Log</button>
+        </form>
+      {% endif %}
+      {% for e in time_entries[-3:] %}<span class="tiny faint">{{ names.get(e.member_id, '') }} · {{ hours(e.hours) }}{% if e.note %} · {{ e.note }}{% endif %}</span>{% endfor %}
+    </section>
+
+    <section class="card" aria-labelledby="details-h" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;font-size:13px">
+      <h2 id="details-h" class="section-title" style="grid-column:1 / -1">Details</h2>
+      <span class="muted">Assignee</span><span class="strong">{{ assignee.name if assignee else 'Unassigned' }}</span>
+      <span class="muted">Role</span><span class="strong">{{ ROLE_LABELS.get(task.role.value) }}</span>
+      <span class="muted">Due</span><span class="strong{{ ' danger-text' if urgent and task.status.value != 'done' }}">{{ due }}</span>
+      {% if am %}<span class="muted">Account manager</span><span class="strong">{{ am.name }}</span>{% endif %}
+      {% if task.deliverable_template %}<span class="muted">Template</span><span class="strong">{{ task.deliverable_template | replace('_', ' ') | capitalize }}</span>{% endif %}
+      {% if task.jira_key %}<span class="muted">Jira</span><span class="strong">{{ task.jira_key }}</span>{% endif %}
+    </section>
+  </aside>
+</div>
 {% endblock %}

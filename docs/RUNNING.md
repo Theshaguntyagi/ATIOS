@@ -17,17 +17,16 @@ uv run alembic upgrade head
 uv run python -m scripts.seed_demo --reset   # sample team, client, emails, AI draft
 uv run uvicorn app.main:app --reload --port 8100   # keep this window open
 ```
-`.env` must contain `DEV_LOGIN=true`. Open http://localhost:8100 and sign in with
-`http://localhost:8100/auth/dev-login?email=<one of these>`:
+`.env` must contain `DEV_LOGIN=true`. Open **http://localhost:8100/login** and click a person.
+Each role lands in its own workspace (own colour, sidebar and home page):
 
-| Email | Who | What to try |
+| Person | Workspace | What to try |
 |---|---|---|
-| `amy@demo.local` | Account manager | Open the draft request, edit it, **Approve & dispatch**. See `/ops` and `/ops/ai` |
-| `cy@demo.local` | Copywriter | Start and finish the copy task, attach a file, log time |
-| `dee@demo.local` | Designer | Banner task appears only after the copy task is done |
-| `dev@demo.local` | Developer | Build task appears after copy and banner |
-| `quinn@demo.local` | QA | QA task appears last |
-| `admin@demo.local` | Admin | `/settings`, `/admin`, triage the unmatched-sender request |
+| Amy Mehta | Account manager (blue) | Inbox → **Review** the Diwali draft → edit → **Approve & dispatch**. In flight, Clients & AI lessons |
+| Cy Fernandes | Specialist (teal) | My queue → **Start** the newsletter → attach a file, log time → **Mark done** |
+| Dee Kapoor | Specialist (teal) | Newsletter design appears in her queue once Cy marks his task done |
+| Omar Lal | Ops lead (amber) | Dashboard: team load, budget burn, past-due work, AI draft approval rate |
+| Shagun Tyagi | Admin (slate) | Inbox incl. the unknown-sender request (set its client), Integrations, Setup data |
 
 ### Walkthrough matching the PRD flows
 1. **AM flow (PRD §3):** as Amy, open the request on the home page, change a title or hours,

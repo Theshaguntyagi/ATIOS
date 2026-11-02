@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}In flight · ATIOS{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>In flight</h1>
+    <p class="sub">Dispatched work that isn't finished yet, and where each one is right now.</p>
+  </div>
+</header>
+<section class="card-flush">
+  {% if rows %}
+  <div class="scroll-x">
+    <div class="grid-row grid-head inflight-grid"><span>Request</span><span>Client</span><span>Progress</span><span>Now with</span><span></span></div>
+    {% for r in rows %}
+    <div class="grid-row inflight-grid">
+      <div style="min-width:0"><a class="row-title" href="/requests/{{ r.req.id }}">{{ r.title }}</a><span class="row-sub">{{ ago(r.req.created_at) }}{% if r.late %} · <span class="danger-text strong">{{ r.late }} past due</span>{% endif %}</span></div>
+      <span class="small">{{ r.client.name if r.client else '—' }}</span>
+      <div class="stack" style="gap:6px"><div class="meter"><div style="width:{{ r.pct }}%"></div></div><span class="tiny muted">{{ r.done }} of {{ r.total }} done</span></div>
+      <span class="small">{% for t in r.active[:2] %}{{ t.title }} <span class="faint">· {{ names.get(t.assignee_id, 'Unassigned') }}</span>{{ '<br>' | safe if not loop.last }}{% else %}<span class="faint">—</span>{% endfor %}</span>
+      <a class="btn btn-sm" href="/requests/{{ r.req.id }}">Open</a>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty">Nothing in flight. Approved plans show up here until every task is done.</div>
+  {% endif %}
+</section>
+{% endblock %}

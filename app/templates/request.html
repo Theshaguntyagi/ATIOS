@@ -1,85 +1,168 @@
 {% extends "base.html" %}
-{% block title %}Request #{{ req.id }} · ATIOS{% endblock %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ title }} · ATIOS{% endblock %}
 {% block content %}
-<p class="muted"><a href="/">← My work</a></p>
-<h1>Request #{{ req.id }} <span class="pill {{ 'failed' if req.status.value == 'failed' else '' }}">{{ req.status.value }}</span></h1>
-
-<div class="card">
-  <div class="row"><strong>{{ client.name if client else 'Unmatched sender' }}</strong>
-    <span class="muted">· {{ raw.get('from', '') }}</span>
-    {% if raw.get('received_at') %}<span class="muted">· {{ raw.get('received_at') }}</span>{% endif %}</div>
-  <p><strong>{{ raw.get('subject', '') }}</strong></p>
-  <pre class="email">{{ raw.get('body', '') }}</pre>
-  {% if raw.get('attachments') %}<p class="muted">Attachments: {% for a in raw.get('attachments') %}{{ a.filename }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
-  {% if req.failure_reason and req.status.value in ('failed', 'rejected') %}<p class="muted">Reason: {{ req.failure_reason }}</p>{% endif %}
-</div>
-
-{% if clients %}
-<h2>Set client</h2>
-<form method="post" action="/requests/{{ req.id }}/client" class="card row">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <select name="client_id" style="max-width:280px">{% for c in clients %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select>
-  <label class="row" style="width:auto"><input type="checkbox" name="remember_sender" style="width:auto" checked> Remember this sender</label>
-  <button>Set client</button>
-</form>
-{% endif %}
-
-{% if errors %}<div class="errors"><strong>Fix these and save again:</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
-
-{% if editable %}
-<h2>{{ 'Review the draft' if req.status.value == 'drafted' else 'Break it down manually' }}</h2>
-{% if req.status.value == 'received' %}<p class="muted">The automatic breakdown hasn't run yet. You can wait, or break it down yourself now.</p>{% endif %}
-<form method="post" action="/requests/{{ req.id }}/draft" class="card">
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <div class="row" style="margin-bottom:10px">
-    <div style="flex:3"><label class="muted">Summary</label><input name="summary" value="{{ summary }}" required></div>
-    <div style="flex:1"><label class="muted">Priority</label>
-      <select name="priority">{% for p in priorities %}<option value="{{ p }}" {{ 'selected' if p == priority }}>{{ p }}</option>{% endfor %}</select></div>
+<div class="stack">
+  <a class="back" href="/">← Inbox</a>
+  <div class="spread" style="align-items:flex-start">
+    <div class="stack" style="gap:8px">
+      <div class="row">
+        <h1 style="font-size:26px">{{ title }}</h1>
+        {% if req.status.value == 'drafted' %}<span class="pill blue">Draft · needs your approval</span>
+        {% elif req.status.value == 'dispatched' %}<span class="pill green">Dispatched</span>
+        {% elif req.status.value == 'failed' %}<span class="pill red">Needs manual breakdown</span>
+        {% elif req.status.value == 'rejected' %}<span class="pill gray">Rejected</span>
+        {% elif not client %}<span class="pill amber">Needs client</span>
+        {% else %}<span class="pill gray">Waiting for breakdown</span>{% endif %}
+      </div>
+      <span class="meta-line">{{ client.name if client else 'Unmatched sender' }} · Request #{{ req.id }} · {{ SOURCE_LABELS[req.source.value] }}{% if raw.get('sender_email') %} from {{ raw.get('sender_email') }}{% endif %} · {{ ago(req.created_at) }}</span>
+    </div>
+    {% if req.status.value == 'drafted' %}
+    <div class="row">
+      <form method="post" action="/requests/{{ req.id }}/reject" class="row">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="sr-only" for="reject-reason">Reason for rejecting</label>
+        <input id="reject-reason" name="reason" placeholder="Reason (optional)" style="width:200px">
+        <button class="btn btn-danger btn-lg">Reject</button>
+      </form>
+      <form method="post" action="/requests/{{ req.id }}/approve">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn btn-primary btn-lg">Approve &amp; dispatch</button>
+      </form>
+    </div>
+    {% endif %}
   </div>
-  <table class="draft">
-    <tr><th>ID</th><th>Title</th><th>Role</th><th>Assignee</th><th>Hours</th><th>Jira</th><th>Depends on (IDs)</th><th>Description</th></tr>
-    {% for r in rows %}{% set i = loop.index0 %}
-    <tr>
-      <td style="width:70px"><input name="tasks-{{ i }}-temp_id" value="{{ r.temp_id }}" placeholder="t{{ i + 1 }}"></td>
-      <td><input name="tasks-{{ i }}-title" value="{{ r.title }}" placeholder="{{ 'New task' if not r.title }}"></td>
-      <td><select name="tasks-{{ i }}-role">{% for role in roles %}<option value="{{ role }}" {{ 'selected' if role == r.role }}>{{ role | replace('_', ' ') }}</option>{% endfor %}</select></td>
-      <td><select name="tasks-{{ i }}-assignee_id"><option value="">Unassigned</option>{% for mm in members %}<option value="{{ mm.id }}" {{ 'selected' if (mm.id | string) == r.assignee_id }}>{{ mm.name }} ({{ mm.role.value | replace('_', ' ') }})</option>{% endfor %}</select></td>
-      <td style="width:70px"><input name="tasks-{{ i }}-estimated_hours" value="{{ r.estimated_hours }}"></td>
-      <td style="width:40px"><input type="checkbox" name="tasks-{{ i }}-requires_jira" {{ 'checked' if r.requires_jira }} style="width:auto"></td>
-      <td><input name="tasks-{{ i }}-depends_on" value="{{ r.depends_on }}" placeholder="t1, t2"></td>
-      <td><textarea name="tasks-{{ i }}-description">{{ r.description }}</textarea></td>
-    </tr>
-    {% endfor %}
-  </table>
-  <p class="muted">Rows without a title are ignored. Save to get more blank rows.</p>
-  <button>Save draft</button>
-</form>
-
-{% if req.status.value == 'drafted' %}
-<div class="row">
-  <form method="post" action="/requests/{{ req.id }}/approve">
-    <input type="hidden" name="csrf" value="{{ csrf }}"><button>Approve &amp; dispatch</button>
-  </form>
-  <form method="post" action="/requests/{{ req.id }}/reject" class="row">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input name="reason" placeholder="Reason (optional)" style="width:240px">
-    <button class="danger">Reject</button>
-  </form>
 </div>
+
+{% if req.status.value == 'dispatched' %}
+<div class="banner ok" role="status">{{ icon('check', 20, 2.2) }}
+  <span class="grow"><strong>{{ tasks | length }} tasks dispatched.</strong>{% if notified %} {{ notified | join(', ') }} {{ 'has' if notified | length == 1 else 'have' }} been told {{ 'their task is' if notified | length == 1 else 'their tasks are' }} ready.{% endif %} The rest start automatically as work finishes.</span>
+  <a href="/inflight">Track in flight →</a>
+</div>
+{% elif req.status.value == 'rejected' %}
+<div class="banner bad" role="status"><span class="grow"><strong>Draft rejected.</strong> Nothing was sent to the team.{% if req.failure_reason %} Reason: {{ req.failure_reason }}{% endif %}</span></div>
+{% elif req.status.value == 'failed' %}
+<div class="banner bad" role="status">{{ icon('alert', 20) }}<span class="grow"><strong>ATIOS couldn't break this down automatically.</strong> {{ req.failure_reason or '' }} Break it down by hand below.</span></div>
 {% endif %}
 
-{% elif tasks %}
-<h2>Tasks</h2>
-<table>
-  <tr><th>Task</th><th>Role</th><th>Assignee</th><th>Status</th></tr>
-  {% for t in tasks %}
-  <tr><td><a href="/tasks/{{ t.id }}">{{ t.title }}</a></td><td>{{ t.role.value | replace('_', ' ') }}</td>
-      <td>{{ names.get(t.assignee_id, 'Unassigned') }}</td><td><span class="pill">{{ STATUS_LABELS[t.status] }}</span></td></tr>
-  {% endfor %}
-</table>
-{% elif req.client_id is none %}
-<p class="muted">This sender isn't matched to a client yet. An admin must set the client before it can be broken down.</p>
-{% else %}
-<p class="muted">Waiting for automatic breakdown.</p>
+{% if errors %}
+<div class="banner bad" role="alert"><div class="grow"><strong>Fix these and save again:</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div></div>
 {% endif %}
+
+<div class="cols">
+  <section class="card stack" aria-label="Original request" style="flex:1 1 340px;max-width:420px;gap:14px">
+    <div class="spread"><h2>Original {{ 'email' if req.source.value == 'gmail' else 'message' }}</h2><span class="tiny faint">{{ SOURCE_LABELS[req.source.value] }}{% if raw.get('mailbox') %} · {{ raw.get('mailbox') }}{% endif %}</span></div>
+    <div class="stack small muted" style="gap:4px">
+      {% if raw.get('from') %}<span><strong style="color:var(--ink)">{{ raw.get('from') }}</strong></span>{% endif %}
+      {% if raw.get('subject') %}<span>Subject: {{ raw.get('subject') }}</span>{% endif %}
+    </div>
+    {% if raw.get('purged') %}
+      <p class="small muted" style="margin:0">The original text was deleted under the retention policy.</p>
+    {% else %}
+      <pre class="email-body">{{ raw.get('body', '') or '(no text)' }}</pre>
+    {% endif %}
+    {% for a in raw.get('attachments', []) %}<span class="row small muted">{{ icon('clip', 16) }} {{ a.filename }}</span>{% endfor %}
+    {% if client and (client.playbook or {}).get('rules') %}
+    <div class="stack" style="gap:6px;border-top:1px solid var(--line-soft);padding-top:14px">
+      <span class="section-title" style="font-size:12px">Playbook applied</span>
+      <span class="small" style="color:var(--ink-2)">{{ client.playbook.get('rules') }}</span>
+      {% if client.playbook.get('lessons') %}<span class="tiny faint">+ {{ client.playbook.get('lessons') | length }} lesson{{ 's' if client.playbook.get('lessons') | length != 1 }} from past corrections</span>{% endif %}
+    </div>
+    {% endif %}
+  </section>
+
+  <div class="col-main">
+    {% if clients %}
+    <section class="card stack" aria-labelledby="set-client-h">
+      <h2 id="set-client-h">Set client</h2>
+      <p class="small muted" style="margin:0">This sender isn't linked to a client yet. Pick one; ATIOS then breaks the request down.</p>
+      <form method="post" action="/requests/{{ req.id }}/client" class="inline-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="field" style="flex:1 1 240px"><span>Client</span>
+          <select name="client_id">{% for c in clients %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></label>
+        <label class="row small" style="height:40px"><input type="checkbox" name="remember_sender" checked> Remember this sender</label>
+        <button class="btn btn-primary">Set client</button>
+      </form>
+    </section>
+    {% endif %}
+
+    {% if levels %}
+    <section class="card stack" aria-label="Plan" style="gap:16px">
+      <div class="spread">
+        <div class="stack" style="gap:4px">
+          <h2>{{ 'Proposed plan' if req.status.value == 'drafted' else 'Plan' }}</h2>
+          {% if req.summary %}<span class="small muted">{{ req.summary }}</span>{% endif %}
+        </div>
+        <div class="row">
+          {% if req.priority %}<span class="pill {{ req.priority.value }}">{{ req.priority.value | capitalize }} priority</span>{% endif %}
+          <span class="small muted">{{ tasks | length }} tasks{% if total_hours %} · {{ hours(total_hours) }}{% endif %}</span>
+        </div>
+      </div>
+      <div class="chain" aria-label="Task chain">
+        {% for level in levels %}{% set li = loop.index0 %}
+          {% if not loop.first %}<div class="chain-arrow" aria-hidden="true">{{ icon('arrow-right') }}</div>{% endif %}
+          <div class="chain-level">
+            {% for t in level %}
+            <a class="step{{ ' first' if li == 0 and req.status.value != 'dispatched' }}{{ ' done' if t.status.value == 'done' }}" href="/tasks/{{ t.id }}">
+              <span class="step-k">Step {{ li + 1 }}{% if req.status.value == 'dispatched' %} · {{ STATUS_LABELS[t.status] }}{% elif li == 0 %} · starts now{% endif %}</span>
+              <span class="step-t">{{ t.title }}</span>
+              <span class="step-m">{{ ROLE_LABELS.get(t.role.value) }} · {{ names.get(t.assignee_id, 'Unassigned') }}{% if t.estimated_hours is not none %} · {{ hours(t.estimated_hours) }}{% endif %}{% if t.requires_jira %} · Jira{% endif %}</span>
+            </a>
+            {% endfor %}
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+    {% if not levels and not clients and not editable %}
+    <section class="card empty">ATIOS is breaking this request down. It usually takes under a minute.</section>
+    {% endif %}
+  </div>
+</div>
+
+    {% if editable %}
+    <form method="post" action="/requests/{{ req.id }}/draft" class="card-flush" aria-label="Edit tasks">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="card-head">
+        <div class="stack" style="gap:2px">
+          <h2>{{ 'Tasks' if req.status.value == 'drafted' else 'Break it down manually' }}</h2>
+          {% if req.status.value == 'received' %}<span class="small muted">The automatic breakdown hasn't run yet. You can wait, or break it down yourself now.</span>{% endif %}
+        </div>
+        <button class="btn btn-sm">{{ 'Save changes' if req.status.value == 'drafted' else 'Save as draft' }}</button>
+      </div>
+      <div class="row" style="padding:16px 20px;gap:16px;border-bottom:1px solid var(--line-soft)">
+        <label class="field" style="flex:3 1 320px"><span>Summary</span><input name="summary" value="{{ summary }}" required></label>
+        <label class="field" style="flex:1 1 160px"><span>Priority</span>
+          <select name="priority">{% for p in priorities %}<option value="{{ p }}"{{ ' selected' if p == priority }}>{{ p | capitalize }}</option>{% endfor %}</select></label>
+      </div>
+      <div class="scroll-x">
+        <div class="grid-row grid-head task-grid"><span>ID</span><span>Task</span><span>Role</span><span>Assignee</span><span>Hours</span><span>Jira</span><span>Waits for (IDs)</span><span>Notes</span></div>
+        {% for r in rows %}{% set i = loop.index0 %}
+        <div class="grid-row task-grid">
+          <label><span class="sr-only">ID</span><input name="tasks-{{ i }}-temp_id" value="{{ r.temp_id }}" placeholder="t{{ i + 1 }}"></label>
+          <label><span class="sr-only">Task title</span><input name="tasks-{{ i }}-title" value="{{ r.title }}" placeholder="{{ 'Add a task' if not r.title }}"></label>
+          <label><span class="sr-only">Role</span><select name="tasks-{{ i }}-role">{% for role in roles %}<option value="{{ role }}"{{ ' selected' if role == r.role }}>{{ ROLE_LABELS.get(role) }}</option>{% endfor %}</select></label>
+          <label><span class="sr-only">Assignee</span><select name="tasks-{{ i }}-assignee_id"><option value="">Unassigned</option>{% for mm in members %}<option value="{{ mm.id }}"{{ ' selected' if (mm.id | string) == r.assignee_id }}>{{ mm.name }}</option>{% endfor %}</select></label>
+          <label><span class="sr-only">Hours</span><input name="tasks-{{ i }}-estimated_hours" value="{{ r.estimated_hours }}"></label>
+          <label class="row" style="justify-content:center"><span class="sr-only">Tracked in Jira</span><input type="checkbox" name="tasks-{{ i }}-requires_jira"{{ ' checked' if r.requires_jira }}></label>
+          <label><span class="sr-only">Waits for</span><input name="tasks-{{ i }}-depends_on" value="{{ r.depends_on }}"{% if not r.title %} placeholder="e.g. t1"{% endif %}></label>
+          <label><span class="sr-only">Notes</span><textarea name="tasks-{{ i }}-description" rows="1">{{ r.description }}</textarea></label>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="plan-check">{{ icon('check', 16, 2.2) }} Rows without a title are ignored. On save, ATIOS checks for loops and missing steps before anything is dispatched.</div>
+    </form>
+    {% elif tasks and req.status.value != 'drafted' %}
+    <section class="card-flush" aria-label="Tasks">
+      <div class="card-head"><h2>Tasks</h2><span class="small muted">{{ done_count }} of {{ tasks | length }} done</span></div>
+      {% for t in tasks %}
+      <div class="grid-row" style="grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 140px">
+        <a class="row-title" href="/tasks/{{ t.id }}">{{ t.title }}</a>
+        <span class="small">{{ ROLE_LABELS.get(t.role.value) }}</span>
+        <span class="small">{{ names.get(t.assignee_id, 'Unassigned') }}</span>
+        <span><span class="pill {{ t.status.value }}">{{ STATUS_LABELS[t.status] }}</span></span>
+      </div>
+      {% endfor %}
+    </section>
+    {% endif %}
 {% endblock %}

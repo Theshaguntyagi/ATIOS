@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}My queue · ATIOS{% endblock %}
+{% macro qcard(t, req, client, unlocks, primary) %}
+  {% set due, urgent = due_text(t.due_date) %}
+  {% set prio = req.priority.value if req.priority else 'low' %}
+  <div class="qcard" data-ready-task="{{ t.id }}">
+    <span class="prio-bar {{ prio }}" aria-hidden="true"></span>
+    <div class="body">
+      <div class="row" style="gap:8px">
+        <span class="pill pill-sm {{ prio }}">{{ prio | capitalize }}</span>
+        <span class="small muted">{{ client.name if client else 'Internal' }}{% if req.summary %} · {{ req.summary[:70] }}{% endif %}</span>
+      </div>
+      <a class="title" href="/tasks/{{ t.id }}">{{ t.title }}</a>
+      <span class="small muted">{% if unlocks %}Unlocks: {{ unlocks | join(', ') }}{% else %}No follow-up steps{% endif %}</span>
+    </div>
+    <div class="facts">
+      <span>{{ hours(t.estimated_hours) if t.estimated_hours is not none else 'No estimate' }}</span>
+      <span class="{{ 'danger-text strong' if urgent }}">{{ due }}</span>
+    </div>
+    {% if t.jira_key %}
+      <a class="btn" href="/tasks/{{ t.id }}">Open · {{ t.jira_key }}</a>
+    {% else %}
+      <form method="post" action="/tasks/{{ t.id }}/status">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="to" value="in_progress">
+        <button class="btn btn-lg{{ ' btn-primary' if primary }}">Start</button>
+      </form>
+    {% endif %}
+  </div>
+{% endmacro %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>{{ hello }}, {{ me.name.split(' ')[0] }}</h1>
+    <p class="sub">{% if ready %}{{ ready | length }} task{{ 's are' if ready | length != 1 else ' is' }} ready for you. Highest priority first.{% else %}Nothing is ready for you right now.{% endif %}</p>
+  </div>
+  <span class="small muted"><strong style="color:var(--ink);font-size:15px">{{ hours(booked) }}</strong> of {{ hours(me.weekly_capacity_hours) }} booked</span>
+</header>
+
+<section class="stack" aria-labelledby="ready-h" style="gap:12px">
+  <h2 id="ready-h" class="section-title">Ready to start</h2>
+  {% for t, req, client in ready %}
+    {{ qcard(t, req, client, unlocks.get(t.id, []), loop.index <= 2) }}
+  {% else %}
+    <div class="card empty">Tasks appear here the moment everything they depend on is done. You'll also get a Slack message.</div>
+  {% endfor %}
+</section>
+
+{% if working %}
+<section class="stack" aria-labelledby="progress-h" style="gap:12px">
+  <h2 id="progress-h" class="section-title">In progress</h2>
+  {% for t, req, client in working %}
+  <div class="qcard">
+    <span class="pill {{ t.status.value }}">{{ STATUS_LABELS[t.status] }}</span>
+    <div class="body" style="gap:4px">
+      <a class="title" style="font-size:16px" href="/tasks/{{ t.id }}">{{ t.title }}</a>
+      <span class="small muted">{{ client.name if client else 'Internal' }}{% if logged.get(t.id) %} · {{ hours(logged[t.id]) }}{% if t.estimated_hours %} of {{ hours(t.estimated_hours) }}{% endif %} logged{% endif %}</span>
+    </div>
+    <a class="strong" href="/tasks/{{ t.id }}">Continue →</a>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+<section class="stack" aria-labelledby="coming-h" style="gap:12px" id="coming">
+  <h2 id="coming-h" class="section-title">Coming up · waiting on others</h2>
+  {% if waiting %}
+  <div class="waitlist">
+    {% for t, client in waiting %}
+    <div class="item" data-waiting-task="{{ t.id }}">
+      <span class="faint">{{ icon('lock') }}</span>
+      <a href="/tasks/{{ t.id }}" style="flex:1 1 260px;font-size:14px;color:var(--ink-2)">{{ t.title }}</a>
+      <span class="small muted">{{ client.name if client else '' }}{% if waits.get(t.id) %} · waiting for {{ waits[t.id] | join(', ') }}{% endif %}</span>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="small faint" style="margin:0">These move into your queue automatically, with a Slack message, the moment they can start.</p>
+  {% else %}
+  <p class="small faint" style="margin:0">Nothing waiting on others.</p>
+  {% endif %}
+</section>
+{% endblock %}

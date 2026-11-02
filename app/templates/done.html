@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Done this week · ATIOS{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>Done this week</h1>
+    <p class="sub">{{ tasks | length }} task{{ 's' if tasks | length != 1 }} finished in the last 7 days{% if total_hours %} · {{ hours(total_hours) }} logged{% endif %}.</p>
+  </div>
+</header>
+<section class="card-flush">
+  {% for t, client in tasks %}
+  <div class="grid-row" style="grid-template-columns:28px minmax(0,2fr) minmax(0,1fr) 140px">
+    <span class="ok-text">{{ icon('check', 18, 2.2) }}</span>
+    <a class="row-title" href="/tasks/{{ t.id }}">{{ t.title }}</a>
+    <span class="small muted">{{ client.name if client else 'Internal' }}</span>
+    <span class="small faint">{{ ago(t.updated_at) }}</span>
+  </div>
+  {% else %}
+  <div class="empty">Nothing finished yet this week.</div>
+  {% endfor %}
+</section>
+{% endblock %}

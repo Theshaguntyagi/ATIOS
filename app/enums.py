@@ -37,6 +37,7 @@ class AccessLevel(StrEnum):
     ADMIN = "admin"  # setup data, everything
     AM = "am"  # approves drafts for their clients
     MEMBER = "member"  # specialists: work their own queue
+    OPS = "ops"  # operations lead: dashboards across all clients, read-only on work
 
 
 class OutboxStatus(StrEnum):

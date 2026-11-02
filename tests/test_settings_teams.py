@@ -31,7 +31,7 @@ def test_settings_page_admin_only_and_shows_urls_without_secrets(factory, w):  #
     assert "https://atios.example/webhooks/jira" in page
     assert "https://atios.example/auth/callback" in page
     assert "SUPERSECRET" not in page and "WH-SECRET" not in page
-    assert page.count("not configured") >= 3  # google, gmail, ai ... in a bare test config
+    assert page.count("Not connected") >= 3  # google, gmail, ai ... in a bare test config
 
 
 def test_test_alert_is_queued_and_delivered(factory, w):  # noqa: F811

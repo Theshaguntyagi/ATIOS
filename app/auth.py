@@ -86,7 +86,8 @@ def build_router(settings: Settings, factory: sessionmaker[Session]) -> APIRoute
             with factory() as s:
                 member = find_active_member(s, email)
         except LoginRejected as exc:
-            raise HTTPException(403, str(exc)) from exc
+            raise HTTPException(
+                403, f"{exc}: '{email}'. Pick a team member at /login-help") from exc
         request.session.clear()
         request.session[SESSION_KEY] = member.id
         return RedirectResponse("/", status_code=303)

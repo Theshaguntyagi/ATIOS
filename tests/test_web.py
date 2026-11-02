@@ -106,6 +106,13 @@ def test_dev_login_rejects_non_roster_and_inactive(factory, people, email):
     assert make_client().get("/auth/dev-login", params={"email": email}).status_code == 403
 
 
+def test_dev_login_help_lists_team_members_as_links(factory, people):
+    page = make_client().get("/login-help").text
+    assert f"/auth/dev-login?email=dee%40{DOMAIN}" in page and "Dee" in page
+    assert f"gone@{DOMAIN}" not in page  # inactive members aren't offered
+    assert "dev-login" not in make_client(dev_login=False).get("/login-help").text
+
+
 def test_me_requires_login_then_returns_member(factory, people):
     client = make_client()
     assert client.get("/me").status_code == 401

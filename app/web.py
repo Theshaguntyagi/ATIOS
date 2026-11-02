@@ -1,10 +1,16 @@
-"""Server-rendered screens: My Tasks, task detail, request review/approval, triage queue.
+"""Server-rendered screens, one workspace per role (see app/ui.py):
+
+  Specialist      /  (my queue) · /done · /tasks/{id}
+  Account manager /  (inbox) · /inflight · /queue · /requests/{id} · /ops/ai · /ops
+  Ops lead        /  (dashboard) · /ops/ai
+  Admin           everything above + /settings · /admin
 
 URLs /tasks/{id} and /requests/{id} are the ones the Slack worker links to: keep them stable.
 """
 
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -14,10 +20,10 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app import audit, integrations, metrics, playbooks
+from app import audit, integrations, metrics, playbooks, ui
 from app.audit import member_actor
 from app.auth import SESSION_KEY
 from app.config import Settings
@@ -50,22 +56,32 @@ from app.state_machine import (
 from app.storage import Storage
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+TEMPLATES.env.globals.update(ui.template_globals())
 BLANK_ROWS = 3
-QUEUE_STATUSES = (TaskStatus.READY, TaskStatus.IN_PROGRESS, TaskStatus.IN_REVIEW)
+S = TaskStatus
+OPEN = (S.BLOCKED, S.READY, S.IN_PROGRESS, S.IN_REVIEW)
 PRIORITY_RANK = case(
     {Priority.URGENT: 0, Priority.HIGH: 1, Priority.MEDIUM: 2, Priority.LOW: 3},
     value=WorkRequest.priority,
     else_=4,
 )
-STATUS_LABELS = {
-    TaskStatus.DRAFT: "Draft", TaskStatus.BLOCKED: "Blocked", TaskStatus.READY: "Ready to start",
-    TaskStatus.IN_PROGRESS: "In progress", TaskStatus.IN_REVIEW: "In review",
-    TaskStatus.DONE: "Done",
+# (target, label, primary?) per current status; filtered by ALLOWED_TRANSITIONS.
+ACTIONS: dict[TaskStatus, list[tuple[TaskStatus, str, bool]]] = {
+    S.READY: [(S.IN_PROGRESS, "Start", True)],
+    S.IN_PROGRESS: [(S.IN_REVIEW, "Send to review", True), (S.DONE, "Mark done", False),
+                    (S.READY, "Stop working", False)],
+    S.IN_REVIEW: [(S.DONE, "Mark done", True), (S.IN_PROGRESS, "Back to in progress", False)],
+    S.DONE: [(S.IN_PROGRESS, "Reopen", False)],
 }
-ACTION_LABELS = {
-    TaskStatus.IN_PROGRESS: "Start / resume", TaskStatus.IN_REVIEW: "Send to review",
-    TaskStatus.DONE: "Mark done", TaskStatus.READY: "Stop working",
+HINTS = {
+    S.DRAFT: "Starts once the account manager approves the plan.",
+    S.BLOCKED: "Waiting on earlier steps. It becomes ready automatically.",
+    S.READY: "Starting tells your account manager you're on it.",
+    S.IN_PROGRESS: "Attach your work, then send it for review or mark it done.",
+    S.IN_REVIEW: "Marking done hands off to the next people automatically.",
+    S.DONE: "Reopen only if it needs another pass; work that depends on it is paused.",
 }
+STAGE = {S.READY: 0, S.IN_PROGRESS: 1, S.IN_REVIEW: 2, S.DONE: 3}
 
 
 class NeedsLogin(Exception):
@@ -94,7 +110,7 @@ def can_change_task(m: TeamMember, task: Task, client: Client | None) -> bool:
 
 
 def can_view_task(m: TeamMember, task: Task, client: Client | None) -> bool:
-    """Assignee, or any AM/admin (AMs may look across clients but only act on their own)."""
+    """Assignee, or any AM/ops/admin (they may look across clients; only some may act)."""
     return can_change_task(m, task, client) or m.access_level != AccessLevel.MEMBER
 
 
@@ -103,7 +119,7 @@ def actor_label(actor: str, names: dict[int, str]) -> str:
     if kind == "member" and ident.isdigit():
         return names.get(int(ident), f"member #{ident}")
     labels = {"engine": "ATIOS (automatic)", "decompose": "ATIOS AI", "jira": "Jira",
-              "triage": "Triage"}
+              "triage": "Triage", "retention": "Retention"}
     return labels.get(ident, ident or actor)
 
 
@@ -181,6 +197,35 @@ def format_errors(exc: Exception) -> list[str]:
     return [str(exc)]
 
 
+def request_title(req: WorkRequest) -> str:
+    raw = req.raw_payload or {}
+    return (raw.get("subject") or req.summary or f"Request #{req.id}").strip()[:160]
+
+
+@dataclass
+class InboxRow:
+    req: WorkRequest
+    client: Client | None
+    title: str
+    sub: str
+    task_count: int = 0
+    hours: Decimal | None = None
+    done: int = 0
+    awaiting_media: bool = False
+
+
+@dataclass
+class FlightRow:
+    req: WorkRequest
+    client: Client | None
+    title: str
+    total: int
+    done: int
+    pct: int
+    late: int
+    active: list[Task] = field(default_factory=list)
+
+
 # ---------------------------------------------------------------- router
 
 
@@ -216,8 +261,15 @@ def build_router(
             raise HTTPException(403, "invalid or missing CSRF token; reload the page")
 
     def render(request: Request, name: str, ctx: dict, status: int = 200) -> HTMLResponse:
-        ctx = {"STATUS_LABELS": STATUS_LABELS, "csrf": csrf_token(request), **ctx}
-        return TEMPLATES.TemplateResponse(request, name, ctx, status_code=status)
+        m: TeamMember | None = ctx.get("me")
+        path = request.url.path
+        active = path if path in ("/", "/done", "/inflight", "/queue", "/ops", "/ops/ai",
+                                  "/settings") else "/"
+        shell: dict[str, Any] = {"csrf": csrf_token(request), "active_href": active}
+        if m is not None:
+            with factory() as s:
+                shell.update(ws=ui.workspace_for(m), nav=ui.nav_for(s, m))
+        return TEMPLATES.TemplateResponse(request, name, {**shell, **ctx}, status_code=status)
 
     def load_request(s: Session, rid: int, m: TeamMember) -> tuple[WorkRequest, Client | None]:
         req = s.get(WorkRequest, rid)
@@ -228,39 +280,157 @@ def build_router(
             raise HTTPException(403, "only the client's account manager or an admin can do this")
         return req, client
 
-    # ------------------------------------------------------------ home: my tasks + my queue
+    def scoped(q: Any, m: TeamMember) -> Any:
+        """Restrict a query joined to Client to this AM's clients (admins see all)."""
+        return q if is_admin(m) else q.where(Client.account_manager_id == m.id)
+
+    # ------------------------------------------------------------ home, per workspace
 
     @router.get("/", response_class=HTMLResponse)
-    def home(request: Request, m: TeamMember = Depends(member)):
-        with factory() as s:
-            mine = s.execute(
-                select(Task, WorkRequest, Client)
-                .join(WorkRequest, Task.request_id == WorkRequest.id)
-                .outerjoin(Client, WorkRequest.client_id == Client.id)
-                .where(Task.assignee_id == m.id, Task.status.in_(QUEUE_STATUSES))
-                .order_by(PRIORITY_RANK, Task.id)
-            ).all()
-            review = _review_queue(s, m)
-        return render(request, "home.html", {"me": m, "mine": mine, "review": review})
+    def home(request: Request, tab: str = "needs", m: TeamMember = Depends(member)):
+        ws = ui.workspace_for(m)
+        if ws == "spec":
+            return queue_page(request, m)
+        if ws == "ops":
+            return ops_page(request, m)
+        return inbox_page(request, m, tab if tab in ("needs", "dispatched", "rejected")
+                          else "needs")
 
-    def _review_queue(s: Session, m: TeamMember) -> list[Any]:
+    def inbox_page(request: Request, m: TeamMember, tab: str) -> HTMLResponse:
+        groups = {"needs": (RequestStatus.DRAFTED, RequestStatus.FAILED, RequestStatus.RECEIVED),
+                  "dispatched": (RequestStatus.DISPATCHED,), "rejected": (RequestStatus.REJECTED,)}
+        with factory() as s:
+            base = select(WorkRequest, Client).outerjoin(Client, WorkRequest.client_id == Client.id)
+            all_rows = list(s.execute(scoped(base, m).order_by(WorkRequest.id.desc())).all())
+            counts = {k: sum(r.status in v for r, _ in all_rows) for k, v in groups.items()}
+            picked = [(r, c) for r, c in all_rows if r.status in groups[tab]][:200]
+            ids = [r.id for r, _ in picked]
+            agg = {rid: (n, h, d) for rid, n, h, d in s.execute(
+                select(Task.request_id, func.count(), func.sum(Task.estimated_hours),
+                       func.count().filter(Task.status == S.DONE))
+                .where(Task.request_id.in_(ids)).group_by(Task.request_id)).all()} if ids else {}
+            rows = []
+            for r, c in picked:
+                raw = r.raw_payload or {}
+                if r.status == RequestStatus.FAILED:
+                    sub = r.failure_reason or "AI breakdown failed"
+                else:
+                    sub = r.summary or " ".join(str(raw.get("body", "")).split())[:140]
+                n, h, d = agg.get(r.id, (0, None, 0))
+                rows.append(InboxRow(r, c, request_title(r), sub, n, h, d,
+                                     bool(raw.get("awaiting_media"))))
+            open_q = (select(Task.id, Task.due_date).join(WorkRequest, Task.request_id ==
+                                                          WorkRequest.id)
+                      .outerjoin(Client, WorkRequest.client_id == Client.id)
+                      .where(Task.status.in_(OPEN)))
+            open_tasks = list(s.execute(scoped(open_q, m)).all())
+            today = datetime.now(UTC).date()
+            drafts = [r for r, _ in all_rows if r.status == RequestStatus.DRAFTED]
+            stats = {
+                "drafted": len(drafts),
+                "oldest_draft": min((r.created_at for r in drafts), default=None),
+                "failed": sum(r.status == RequestStatus.FAILED for r, _ in all_rows),
+                "received": sum(r.status == RequestStatus.RECEIVED for r, _ in all_rows),
+                "unmatched": sum(r.status == RequestStatus.RECEIVED and c is None
+                                 for r, c in all_rows),
+                "in_flight": len(open_tasks),
+                "past_due": sum(1 for _, due in open_tasks if due and due < today),
+            }
+        return render(request, "inbox.html", {"me": m, "rows": rows, "tab": tab, "counts": counts,
+                                              "stats": stats, "is_admin": is_admin(m)})
+
+    @router.get("/inflight", response_class=HTMLResponse)
+    def inflight(request: Request, m: TeamMember = Depends(member)):
         if m.access_level not in (AccessLevel.AM, AccessLevel.ADMIN):
-            return []
-        q = (
-            select(WorkRequest, Client)
-            .outerjoin(Client, WorkRequest.client_id == Client.id)
-            .where(
-                or_(
-                    WorkRequest.status.in_(
-                        (RequestStatus.DRAFTED, RequestStatus.FAILED, RequestStatus.RECEIVED)
-                    ),
-                )
-            )
-            .order_by(WorkRequest.id.desc())
-        )
-        if not is_admin(m):
-            q = q.where(Client.account_manager_id == m.id)
-        return list(s.execute(q).all())
+            raise HTTPException(403, "for account managers")
+        with factory() as s:
+            q = (select(WorkRequest, Client).outerjoin(Client, WorkRequest.client_id == Client.id)
+                 .where(WorkRequest.status == RequestStatus.DISPATCHED)
+                 .order_by(WorkRequest.id.desc()))
+            reqs = list(s.execute(scoped(q, m)).all())
+            tasks_by: dict[int, list[Task]] = {}
+            if reqs:
+                for t in s.scalars(select(Task).where(Task.request_id.in_(
+                        [r.id for r, _ in reqs])).order_by(Task.id)):
+                    tasks_by.setdefault(t.request_id, []).append(t)
+            names = dict(s.execute(select(TeamMember.id, TeamMember.name)).all())
+        today = datetime.now(UTC).date()
+        rows = []
+        for r, c in reqs:
+            ts = tasks_by.get(r.id, [])
+            done = sum(t.status == S.DONE for t in ts)
+            if not ts or done == len(ts):
+                continue
+            rows.append(FlightRow(
+                r, c, request_title(r), len(ts), done, round(100 * done / len(ts)),
+                sum(1 for t in ts if t.status != S.DONE and t.due_date and t.due_date < today),
+                [t for t in ts if t.status in (S.READY, S.IN_PROGRESS, S.IN_REVIEW)]))
+        return render(request, "inflight.html", {"me": m, "rows": rows, "names": names})
+
+    # ------------------------------------------------------------ specialist queue
+
+    @router.get("/queue", response_class=HTMLResponse)
+    def my_queue(request: Request, m: TeamMember = Depends(member)):
+        return queue_page(request, m)
+
+    def queue_page(request: Request, m: TeamMember) -> HTMLResponse:
+        with factory() as s:
+            def mine(*statuses: TaskStatus) -> list[Any]:
+                return list(s.execute(
+                    select(Task, WorkRequest, Client)
+                    .join(WorkRequest, Task.request_id == WorkRequest.id)
+                    .outerjoin(Client, WorkRequest.client_id == Client.id)
+                    .where(Task.assignee_id == m.id, Task.status.in_(statuses))
+                    .order_by(PRIORITY_RANK, Task.due_date.is_(None), Task.due_date, Task.id)
+                ).all())
+
+            ready, working = mine(S.READY), mine(S.IN_PROGRESS, S.IN_REVIEW)
+            waiting = [(t, c) for t, _, c in mine(S.BLOCKED)]
+            names = dict(s.execute(select(TeamMember.id, TeamMember.name)).all())
+            unlocks: dict[int, list[str]] = {}
+            for e, child in s.execute(select(TaskEdge, Task).join(Task, TaskEdge.child_id ==
+                                                                   Task.id)
+                                      .where(TaskEdge.parent_id.in_([t.id for t, _, _ in ready]))):
+                unlocks.setdefault(e.parent_id, []).append(
+                    f"{child.title} ({names.get(child.assignee_id, 'unassigned')})")
+            waits: dict[int, list[str]] = {}
+            for e, parent in s.execute(select(TaskEdge, Task).join(Task, TaskEdge.parent_id ==
+                                                                   Task.id)
+                                       .where(TaskEdge.child_id.in_([t.id for t, _ in waiting]),
+                                              Task.status != S.DONE)):
+                waits.setdefault(e.child_id, []).append(
+                    f"{names.get(parent.assignee_id, 'unassigned')} · {parent.title}")
+            work_ids = [t.id for t, _, _ in working]
+            logged: dict[int, Decimal] = {}
+            if work_ids:
+                for tid, h in s.execute(select(TimeEntry.task_id, func.sum(TimeEntry.hours))
+                                        .where(TimeEntry.task_id.in_(work_ids))
+                                        .group_by(TimeEntry.task_id)):
+                    logged[tid] = Decimal(h)
+                for tid, sec in s.execute(select(JiraWorklog.task_id, func.sum(JiraWorklog.seconds))
+                                          .where(JiraWorklog.task_id.in_(work_ids))
+                                          .group_by(JiraWorklog.task_id)):
+                    logged[tid] = logged.get(tid, Decimal(0)) + Decimal(sec) / 3600
+            booked = s.scalar(select(func.coalesce(func.sum(Task.estimated_hours), 0)).where(
+                Task.assignee_id == m.id, Task.status.in_(OPEN))) or 0
+        return render(request, "queue.html", {
+            "me": m, "ready": ready, "working": working, "waiting": waiting,
+            "unlocks": unlocks, "waits": waits, "logged": logged, "booked": booked,
+            "hello": ui.greeting(), "narrow": True})
+
+    @router.get("/done", response_class=HTMLResponse)
+    def done(request: Request, m: TeamMember = Depends(member)):
+        since = datetime.now(UTC) - timedelta(days=7)
+        with factory() as s:
+            tasks = list(s.execute(
+                select(Task, Client).join(WorkRequest, Task.request_id == WorkRequest.id)
+                .outerjoin(Client, WorkRequest.client_id == Client.id)
+                .where(Task.assignee_id == m.id, Task.status == S.DONE, Task.updated_at >= since)
+                .order_by(Task.updated_at.desc())).all())
+            total = s.scalar(select(func.coalesce(func.sum(TimeEntry.hours), 0)).where(
+                TimeEntry.member_id == m.id, TimeEntry.created_at >= since)) or 0
+        return render(request, "done.html", {"me": m, "tasks": tasks, "total_hours": total,
+                                             "narrow": True})
 
     # ------------------------------------------------------------ task detail + transitions
 
@@ -287,12 +457,13 @@ def build_router(
                 .where(TaskEdge.parent_id == task.id).order_by(Task.id)
             ).scalars().all()
             assignee = s.get(TeamMember, task.assignee_id) if task.assignee_id else None
+            am = s.get(TeamMember, client.account_manager_id) if (
+                client and client.account_manager_id) else None
             actions = []
             if can_change_task(m, task, client):
                 allowed = ALLOWED_TRANSITIONS[task.status]
-                actions = [(st.value, ACTION_LABELS[st]) for st in
-                           (TaskStatus.IN_PROGRESS, TaskStatus.IN_REVIEW, TaskStatus.DONE,
-                            TaskStatus.READY) if st in allowed]
+                actions = [(st.value, label, primary) for st, label, primary in
+                           ACTIONS.get(task.status, []) if st in allowed]
             comments = s.execute(
                 select(TaskComment, TeamMember)
                 .join(TeamMember, TaskComment.author_id == TeamMember.id)
@@ -308,16 +479,29 @@ def build_router(
                                      .order_by(TimeEntry.id)).all()
             jira_seconds = s.scalar(select(func.coalesce(func.sum(JiraWorklog.seconds), 0))
                                     .where(JiraWorklog.task_id == task.id)) or 0
+            siblings = list(s.scalars(select(Task).where(Task.request_id == req.id)))
+            edges = list(s.scalars(select(TaskEdge).where(
+                TaskEdge.child_id.in_([t.id for t in siblings])))) if siblings else []
+        levels = ui.chain_levels(siblings, edges)
+        level_of = {t.id: i for i, lvl in enumerate(levels) for t in lvl}
         logged = sum((e.hours for e in time_entries), Decimal(0)) + Decimal(jira_seconds) / 3600
+        mine = task.assignee_id == m.id
         return render(request, "task.html", {
             "me": m, "task": task, "req": req, "client": client, "parents": parents,
-            "children": children, "assignee": assignee, "actions": actions,
+            "children": children, "assignee": assignee, "am": am, "actions": actions,
+            "hint": HINTS.get(task.status, ""), "stage": STAGE.get(task.status, -1),
+            "step_of": (level_of.get(task.id, 0) + 1, len(levels)) if len(levels) > 1 else None,
             "comments": comments, "files": files, "history": history,
             "actor_name": lambda a: actor_label(a, names), "names": names,
             "can_upload": can_change_task(m, task, client),
+            "can_manage": can_manage_request(m, client),
             "max_upload_mb": settings.max_upload_mb,
             "time_entries": time_entries, "jira_hours": Decimal(jira_seconds) / 3600,
             "logged_hours": logged.quantize(Decimal("0.01")),
+            "back_href": "/" if mine or ui.workspace_for(m) in ("spec", "ops") else
+            f"/requests/{req.id}" if can_manage_request(m, client) else "/",
+            "back_label": "My queue" if mine or ui.workspace_for(m) == "spec" else
+            "Request" if can_manage_request(m, client) else "Back",
         })
 
     @router.post("/tasks/{task_id}/time", dependencies=[Depends(check_csrf)])
@@ -342,11 +526,18 @@ def build_router(
                          hours=str(value))
         return RedirectResponse(f"/tasks/{task_id}#time", status_code=303)
 
+    # ------------------------------------------------------------ ops, AI quality, settings
+
     @router.get("/ops", response_class=HTMLResponse)
     def ops(request: Request, m: TeamMember = Depends(member)):
         if m.access_level == AccessLevel.MEMBER:
-            raise HTTPException(403, "the ops dashboard is for account managers and admins")
+            raise HTTPException(403, "the ops dashboard is for account managers, ops and admins")
+        return ops_page(request, m)
+
+    def ops_page(request: Request, m: TeamMember) -> HTMLResponse:
         with factory() as s:
+            counts = dict(s.execute(select(Task.status, func.count()).where(
+                Task.status.in_(OPEN)).group_by(Task.status)).all())
             ctx = {
                 "me": m,
                 "load": metrics.member_load(s),
@@ -357,22 +548,29 @@ def build_router(
                 "edits": metrics.edit_rate(s),
                 "llm": metrics.llm_usage(s, 30, settings.llm_cost_per_1k_input,
                                          settings.llm_cost_per_1k_output),
+                "names": dict(s.execute(select(TeamMember.id, TeamMember.name)).all()),
+                "flight": {"total": sum(counts.values()), "ready": counts.get(S.READY, 0),
+                           "in_progress": counts.get(S.IN_PROGRESS, 0),
+                           "in_review": counts.get(S.IN_REVIEW, 0),
+                           "blocked": counts.get(S.BLOCKED, 0)},
             }
         total = sum(ctx["edits"].values())
+        ctx["edit_total"] = total
         ctx["approved_as_is_pct"] = (
             round(100 * (ctx["edits"]["unchanged"] + ctx["edits"]["minor"]) / total)
             if total else None)
         return render(request, "ops.html", ctx)
 
     @router.get("/settings", response_class=HTMLResponse)
-    def settings_page(request: Request, m: TeamMember = Depends(member)):
+    def settings_page(request: Request, test: str = "", m: TeamMember = Depends(member)):
         if not is_admin(m):
             raise HTTPException(403, "admins only")
         with factory() as s:
             items = integrations.status(s, settings)
             boxes = integrations.mailboxes(s)
         return render(request, "settings.html", {"me": m, "items": items, "cfg": settings,
-                                                 "mailboxes": boxes})
+                                                 "mailboxes": boxes,
+                                                 "test_queued": test == "queued"})
 
     @router.post("/settings/test-message", dependencies=[Depends(check_csrf)])
     def test_message(m: TeamMember = Depends(member)):
@@ -385,16 +583,20 @@ def build_router(
     @router.get("/ops/ai", response_class=HTMLResponse)
     def ops_ai(request: Request, m: TeamMember = Depends(member)):
         if m.access_level == AccessLevel.MEMBER:
-            raise HTTPException(403, "for account managers and admins")
+            raise HTTPException(403, "for account managers, ops and admins")
         with factory() as s:
-            clients = [c for c in s.scalars(select(Client).order_by(Client.name))
-                       if can_manage_request(m, c)]
+            all_clients = list(s.scalars(select(Client).order_by(Client.name)))
+            # AMs see their own clients; ops and admins see every client.
+            clients = [c for c in all_clients
+                       if m.access_level in (AccessLevel.OPS, AccessLevel.ADMIN)
+                       or can_manage_request(m, c)]
+            editable = {c.id for c in clients if can_manage_request(m, c)}
             stale = {c.id for c in playbooks.stale_clients(s, settings.playbook_review_days)}
             problems = {c.id: playbooks.template_problems(
                 (c.playbook or {}).get("deliverable_templates") or {}) for c in clients}
             ctx = {"me": m, "quality": metrics.ai_quality(s), "clients": clients,
-                   "stale": stale, "review_days": settings.playbook_review_days,
-                   "problems": problems}
+                   "editable": editable, "stale": stale,
+                   "review_days": settings.playbook_review_days, "problems": problems}
         return render(request, "ops_ai.html", ctx)
 
     def _managed_client(s: Session, cid: int, m: TeamMember) -> Client:
@@ -426,13 +628,17 @@ def build_router(
             playbooks.mark_reviewed(s, cid, member_actor(m.id))
         return RedirectResponse(f"/ops/ai#client-{cid}", status_code=303)
 
+    # ------------------------------------------------------------ task collaboration
+
     @router.post("/tasks/{task_id}/comments", dependencies=[Depends(check_csrf)])
     def add_comment(task_id: int, body: str = Form(...), m: TeamMember = Depends(member)):
         text = body.strip()
         if not text:
             raise HTTPException(400, "comment is empty")
         with factory.begin() as s:
-            load_task(s, task_id, m)
+            task, _, client = load_task(s, task_id, m)
+            if not can_change_task(m, task, client) and m.access_level == AccessLevel.MEMBER:
+                raise HTTPException(403, "not your task")
             s.add(TaskComment(task_id=task_id, author_id=m.id, body=text[:10_000]))
         return RedirectResponse(f"/tasks/{task_id}#comments", status_code=303)
 
@@ -519,10 +725,18 @@ def build_router(
         members = list(s.execute(select(TeamMember).where(TeamMember.is_active.is_(True))
                                  .order_by(TeamMember.role, TeamMember.name)).scalars())
         clients = list(s.execute(select(Client).order_by(Client.name)).scalars()) if (
-            is_admin(m) and req.client_id is None) else []
+            is_admin(m) and req.client_id is None and req.status == RequestStatus.RECEIVED
+        ) else []
         names = {mm.id: mm.name for mm in members}
+        notified = sorted({names[t.assignee_id] for t in tasks
+                           if t.assignee_id in names and t.status != S.BLOCKED
+                           and req.status == RequestStatus.DISPATCHED})
         return render(request, "request.html", {
             "me": m, "req": req, "client": client, "tasks": tasks, "rows": rows,
+            "levels": ui.chain_levels(tasks, edges), "title": request_title(req),
+            "total_hours": sum((t.estimated_hours for t in tasks if t.estimated_hours),
+                               Decimal(0)) or None,
+            "done_count": sum(t.status == S.DONE for t in tasks), "notified": notified,
             "errors": errors or [], "editable": editable, "members": members, "names": names,
             "roles": [r.value for r in Role], "priorities": [p.value for p in Priority],
             "summary": summary if summary is not None else (req.summary or ""),

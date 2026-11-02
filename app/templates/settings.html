@@ -1,49 +1,79 @@
 {% extends "base.html" %}
-{% block title %}Settings · ATIOS{% endblock %}
+{% from "_icons.html" import icon %}
+{% block title %}Integrations · ATIOS{% endblock %}
 {% block content %}
-<h1>Integrations</h1>
-<p class="muted">Secrets and connection settings live in the server's environment file (<code>.env.prod</code>), not in the database, so they can't leak from a database dump or an admin session. Change them there and restart. Clients, contacts, playbooks and the team are edited in <a href="/admin/">Admin</a>.</p>
+<header class="page-head">
+  <div>
+    <h1>Integrations</h1>
+    <p class="sub">What ATIOS is connected to. Keys live in the server settings, never on this page.</p>
+  </div>
+  <form method="post" action="/settings/test-message"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">{{ 'Test alert queued ✓' if test_queued else 'Send me a test alert' }}</button></form>
+</header>
 
-<div class="row card">
-  <form method="post" action="/settings/test-message"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Send me a test alert</button></form>
-  <span class="muted">Delivered by the worker within a few seconds; check below for errors.</span>
-</div>
+{% set connected = items | selectattr('configured') | list | length %}
+<section class="card spread" aria-label="Setup progress">
+  <div class="stack" style="flex:1 1 260px;gap:8px">
+    <span class="strong">Setup: {{ connected }} of {{ items | length }} connected</span>
+    <div class="meter"><div class="accent" style="width:{{ (connected / items | length * 100) | round | int }}%"></div></div>
+  </div>
+  <span class="small muted">{% set missing = items | rejectattr('configured') | map(attribute='name') | list %}{% if missing %}Next: {{ missing[:2] | join(' and ') }}{% else %}Everything is connected{% endif %}</span>
+</section>
 
-<table>
-  <tr><th>Integration</th><th>Status</th><th>Details</th><th>Register this URL</th><th>Last activity</th><th>Last problem</th></tr>
+<section class="int-grid" aria-label="Integrations">
   {% for i in items %}
-  <tr>
-    <td><strong>{{ i.name }}</strong></td>
-    <td>{% if i.configured %}<span class="pill done">configured</span>{% else %}<span class="pill blocked">not configured</span>{% endif %}</td>
-    <td class="muted">{{ i.detail }}</td>
-    <td>{% for label, url in i.urls %}<div class="muted">{{ label }}</div><code>{{ url }}</code>{% endfor %}</td>
-    <td class="muted">{{ i.last_activity.strftime('%d %b %H:%M') if i.last_activity else '—' }}</td>
-    <td class="muted">{{ (i.last_error or '—')[:160] }}</td>
-  </tr>
+  <div class="card stack" style="gap:10px">
+    <div class="spread">
+      <span class="strong" style="font-size:15px">{{ i.name }}</span>
+      {% if not i.configured %}<span class="pill gray">Not connected</span>
+      {% elif i.last_error %}<span class="pill red">Needs attention</span>
+      {% else %}<span class="pill green">Connected</span>{% endif %}
+    </div>
+    <span class="small muted">{{ i.detail }}</span>
+    {% for label, url in i.urls %}
+      <div class="stack" style="gap:4px"><span class="tiny strong muted">{{ label }}</span><code class="url-box">{{ url }}</code></div>
+    {% endfor %}
+    <span class="tiny faint">{% if i.last_activity %}Last activity {{ ago(i.last_activity) }}{% else %}No activity yet{% endif %}{% if i.last_error %} · <span class="danger-text">{{ i.last_error[:160] }}</span>{% endif %}</span>
+  </div>
   {% endfor %}
-</table>
+</section>
 
-<h2>Mailboxes</h2>
-<p class="muted">One per client account, or shared. Add or change them in <a href="/admin/mailbox/list">Admin → Mailboxes</a>.</p>
-{% if mailboxes %}<table>
-  <tr><th>Mailbox</th><th>Client account</th><th>Access</th><th>Active</th><th>Last checked</th><th>Last request</th><th>Problem</th></tr>
-  {% for b, cname in mailboxes %}
-  <tr><td><code>{{ b.address }}</code></td><td>{{ cname or 'Any (match by sender)' }}</td><td class="muted">{{ b.auth }}</td>
-    <td>{% if b.is_active %}<span class="pill done">yes</span>{% else %}<span class="pill blocked">no</span>{% endif %}</td>
-    <td class="muted">{{ b.last_polled_at.strftime('%d %b %H:%M') if b.last_polled_at else 'never' }}</td>
-    <td class="muted">{{ b.last_ingested_at.strftime('%d %b %H:%M') if b.last_ingested_at else '—' }}</td>
-    <td class="muted">{{ (b.last_error or '—')[:160] }}</td></tr>
+<section class="card-flush" aria-labelledby="mb-h">
+  <div class="card-head">
+    <div class="stack" style="gap:2px"><h2 id="mb-h">Mailboxes</h2><span class="small muted">One per client account, or shared. Every email in an account mailbox belongs to that account.</span></div>
+    <a class="btn btn-sm" href="/admin/mailbox/list">Manage mailboxes</a>
+  </div>
+  {% if mailboxes %}
+  <div class="scroll-x">
+    <div class="grid-row grid-head" style="grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 100px 130px 130px minmax(0,1.4fr);min-width:820px"><span>Mailbox</span><span>Account</span><span>Access</span><span>Last checked</span><span>Last request</span><span>Status</span></div>
+    {% for b, cname in mailboxes %}
+    <div class="grid-row" style="grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 100px 130px 130px minmax(0,1.4fr);min-width:820px">
+      <code>{{ b.address }}</code>
+      <span class="small">{{ cname or 'Any (match by sender)' }}</span>
+      <span class="small muted">{{ b.auth }}</span>
+      <span class="small muted">{{ ago(b.last_polled_at) if b.last_polled_at else 'never' }}</span>
+      <span class="small muted">{{ ago(b.last_ingested_at) }}</span>
+      <span class="row small strong" style="gap:6px">
+        {% if not b.is_active %}<span class="dot"></span><span class="muted">Paused</span>
+        {% elif b.last_error %}<span class="dot red"></span><span class="danger-text">{{ b.last_error[:80] }}</span>
+        {% elif b.last_polled_at %}<span class="dot green"></span><span class="ok-text">Healthy</span>
+        {% else %}<span class="dot"></span><span class="muted">Not checked yet</span>{% endif %}
+      </span>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty">No mailboxes yet. Load them from the setup sheet, or add one under Manage mailboxes.</div>
+  {% endif %}
+</section>
+
+<section class="card-flush" aria-labelledby="rt-h">
+  <div class="card-head"><h2 id="rt-h">Runtime settings</h2><span class="small muted">From the server's environment file</span></div>
+  {% for label, value in [
+      ('Environment', cfg.env), ('Public URL', cfg.base_url), ('Alert channel', cfg.notify_backend),
+      ('AI attempts per request', cfg.llm_max_attempts), ('Playbook review every', cfg.playbook_review_days ~ ' days'),
+      ('Delete closed email text after', cfg.retention_days ~ ' days'),
+      ('Outbound API limits (calls/sec)', cfg.outbound_rps.items() | map('join', ' ') | join(' · '))] %}
+  <div class="grid-row" style="grid-template-columns:minmax(0,1fr) minmax(0,2fr)"><span class="small muted">{{ label }}</span><span class="small">{{ value }}</span></div>
   {% endfor %}
-</table>{% else %}<p class="muted">No mailboxes yet.</p>{% endif %}
-
-<h2>Runtime settings</h2>
-<table>
-  <tr><td>Environment</td><td>{{ cfg.env }}</td></tr>
-  <tr><td>Public URL</td><td><code>{{ cfg.base_url }}</code></td></tr>
-  <tr><td>Alert channel</td><td>{{ cfg.notify_backend }}</td></tr>
-  <tr><td>AI attempts per request</td><td>{{ cfg.llm_max_attempts }}</td></tr>
-  <tr><td>Playbook review every</td><td>{{ cfg.playbook_review_days }} days</td></tr>
-  <tr><td>Delete closed email bodies after</td><td>{{ cfg.retention_days }} days</td></tr>
-  <tr><td>Outbound API limits (calls/sec)</td><td>{% for k, v in cfg.outbound_rps.items() %}{{ k }} {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}</td></tr>
-</table>
+</section>
 {% endblock %}

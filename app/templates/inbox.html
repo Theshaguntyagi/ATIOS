@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Inbox · ATIOS{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>Inbox</h1>
+    <p class="sub">Client requests broken down by ATIOS, waiting for your review.</p>
+  </div>
+</header>
+
+<section class="stats" aria-label="Summary">
+  <div class="stat"><span class="stat-label">Drafts to review</span><span class="stat-value accent">{{ stats.drafted }}</span><span class="stat-note">{{ 'Oldest ' ~ ago(stats.oldest_draft) if stats.oldest_draft else 'All clear' }}</span></div>
+  <div class="stat"><span class="stat-label">Need manual breakdown</span><span class="stat-value{{ ' red' if stats.failed }}">{{ stats.failed }}</span><span class="stat-note">AI couldn't break these down</span></div>
+  <div class="stat"><span class="stat-label">{{ 'Waiting for AI or a client' if is_admin else 'Being broken down' }}</span><span class="stat-value">{{ stats.received }}</span><span class="stat-note">{% if is_admin and stats.unmatched %}{{ stats.unmatched }} from unknown senders{% else %}Usually under a minute{% endif %}</span></div>
+  <div class="stat"><span class="stat-label">Tasks in flight</span><span class="stat-value">{{ stats.in_flight }}</span><span class="stat-note{{ ' danger-text' if stats.past_due }}">{{ stats.past_due }} past due</span></div>
+</section>
+
+<section class="card-flush" aria-label="Requests">
+  <div class="tabs">
+    <a class="tab{{ ' active' if tab == 'needs' }}" href="/?tab=needs">Needs me · {{ counts.needs }}</a>
+    <a class="tab{{ ' active' if tab == 'dispatched' }}" href="/?tab=dispatched">Dispatched · {{ counts.dispatched }}</a>
+    <a class="tab{{ ' active' if tab == 'rejected' }}" href="/?tab=rejected">Rejected · {{ counts.rejected }}</a>
+    <span class="small faint" style="margin-left:auto">Newest first</span>
+  </div>
+  {% if rows %}
+  <div class="scroll-x">
+    <div class="grid-row grid-head inbox-grid"><span>From</span><span>Request</span><span>Client</span><span>Tasks</span><span>Received</span><span>State</span><span></span></div>
+    {% for r in rows %}
+    <div class="grid-row inbox-grid">
+      <span class="src {{ r.req.source.value }}" title="{{ SOURCE_LABELS[r.req.source.value] }}">{{ icon(SOURCE_ICONS[r.req.source.value], 16) }}</span>
+      <div style="min-width:0">
+        <a class="row-title" href="/requests/{{ r.req.id }}">{{ r.title }}</a>
+        <span class="row-sub{{ ' danger-text' if r.req.status.value == 'failed' }}">{{ r.sub }}</span>
+      </div>
+      <span class="small">{{ r.client.name if r.client else 'Unmatched sender' }}</span>
+      <span class="small">{% if r.task_count %}{{ r.task_count }} task{{ 's' if r.task_count != 1 }}{% if r.hours %} · {{ hours(r.hours) }}{% endif %}{% else %}<span class="faint">—</span>{% endif %}</span>
+      <span class="small muted">{{ ago(r.req.created_at) }}</span>
+      <span>
+        {% if r.req.status.value == 'drafted' %}<span class="pill blue">Draft to review</span>
+        {% elif r.req.status.value == 'failed' %}<span class="pill red">Needs manual breakdown</span>
+        {% elif r.req.status.value == 'received' and not r.client %}<span class="pill amber">Needs client</span>
+        {% elif r.req.status.value == 'received' and r.awaiting_media %}<span class="pill gray">Transcribing voice note</span>
+        {% elif r.req.status.value == 'received' %}<span class="pill gray">{{ icon('spinner', 12, 2.5) }} Waiting for breakdown</span>
+        {% elif r.req.status.value == 'dispatched' %}<span class="pill green">{{ r.done }}/{{ r.task_count }} done</span>
+        {% else %}<span class="pill gray">Rejected</span>{% endif %}
+      </span>
+      {% if r.req.status.value == 'drafted' %}<a class="btn btn-primary btn-sm" href="/requests/{{ r.req.id }}">Review</a>
+      {% else %}<a class="btn btn-sm" href="/requests/{{ r.req.id }}">Open</a>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty">{% if tab == 'needs' %}Nothing needs you right now. New client requests appear here once ATIOS has broken them down.{% else %}Nothing here yet.{% endif %}</div>
+  {% endif %}
+</section>
+{% endblock %}

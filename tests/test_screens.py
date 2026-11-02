@@ -87,7 +87,7 @@ def test_pages_require_login(factory, w):
     c = make_client()
     for path in ("/", f"/requests/{w['req']}", f"/tasks/{w['t1']}"):
         r = c.get(path)
-        assert r.status_code == 303 and r.headers["location"] == "/login-help", path
+        assert r.status_code == 303 and r.headers["location"] == "/login", path
 
 
 @pytest.mark.parametrize("who, code", [("am", 200), ("ad", 200), ("bo", 403), ("dee", 403)])
@@ -192,13 +192,17 @@ def dispatch(factory, rid):
 def test_my_tasks_shows_only_my_actionable_work(factory, w):
     dispatch(factory, w["req"])
     dee = as_("dee")
-    assert "Design" not in dee.get("/").text  # blocked: not in queue yet
+    page = dee.get("/").text
+    assert f'data-ready-task="{w["t2"]}"' not in page  # blocked: not startable yet
+    assert f'data-waiting-task="{w["t2"]}"' in page  # shown under "Coming up" instead
     am = as_("am")
     token = _csrf_from_any(am)
     for to in ("in_progress", "done"):  # AM completes the unassigned copy task
         assert am.post(f"/tasks/{w['t1']}/status", data={"csrf": token, "to": to}
                        ).status_code == 303
-    assert "Design" in dee.get("/").text  # unblocked -> appears
+    page = dee.get("/").text
+    assert f'data-ready-task="{w["t2"]}"' in page  # unblocked -> ready to start
+    assert f'data-waiting-task="{w["t2"]}"' not in page
 
 
 def test_assignee_moves_task_and_others_cannot(factory, w):
@@ -218,7 +222,7 @@ def test_assignee_moves_task_and_others_cannot(factory, w):
     dee = as_("dee")
     token = _csrf_from_any(dee)
     page = dee.get(f"/tasks/{w['t2']}").text
-    assert "Start / resume" in page
+    assert ">Start</button>" in page
     assert dee.post(f"/tasks/{w['t2']}/status", data={"csrf": token, "to": "in_progress"}
                     ).status_code == 303
     r = dee.post(f"/tasks/{w['t2']}/status", data={"csrf": token, "to": "blocked"})

@@ -29,13 +29,13 @@ Each role lands in its own workspace (own colour, sidebar and home page):
 | Shagun Tyagi | Admin (slate) | Inbox incl. the unknown-sender request (set its client), Integrations, Setup data |
 
 ### Walkthrough matching the PRD flows
-1. **AM flow (PRD §3):** as Amy, open the request on the home page, change a title or hours,
-   click **Approve & dispatch**.
-2. **Specialist flow:** as Cy, open the copy task → **Start** → attach a file → **Mark done**.
-3. **Auto-unblock (PRD §4):** as Dee, the banner task is now on the home page.
-4. **Exception flow (PRD §6):** as Admin, the unmatched sender request asks for a client; pick
-   one and the request becomes eligible for the AI.
-5. **Ops dashboard (PRD §3, Ops lead):** as Amy, open `/ops`.
+1. **AM flow (PRD §3):** as Amy, click **Review** on the Diwali draft in the Inbox, change a
+   title or hours, click **Approve & dispatch**.
+2. **Specialist flow:** as Cy, open the newsletter task → **Start** → attach a file → **Mark done**.
+3. **Auto-unblock (PRD §4):** as Dee, the design task has moved from "Coming up" to "Ready".
+4. **Exception flow (PRD §6):** as Shagun (Admin), the unknown-sender request asks for a client;
+   pick one and the request becomes eligible for the AI.
+5. **Ops dashboard (PRD §3, Ops lead):** sign in as Omar.
 
 ## 3. Compare with the PRD
 ```powershell

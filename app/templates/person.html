@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_charts.html" import bars, ring %}
+{% block title %}{{ p.name }} · ATIOS{% endblock %}
+{% block content %}
+<a class="back" href="/team">← Team</a>
+<div class="page-head">
+  <div class="row" style="gap:16px;flex-wrap:nowrap">
+    <span class="avatar lg {{ avc(p.id) }}">{{ initials(p.name) }}</span>
+    <div><h1>{{ p.name }}{% if p.id == me.id %} <span class="pill">You</span>{% endif %}</h1>
+      <p class="sub" style="margin-top:2px">{{ ROLE_LABELS.get(p.role.value) }} · {{ p.email }}{% if not p.is_active %} · <span class="danger-text">inactive</span>{% endif %}</p></div>
+  </div>
+  {% if p.id == me.id %}<button type="button" class="btn" data-toggle-theme>{{ icon('moon', 16) }} <span data-theme-label>Dark mode</span></button>{% endif %}
+</div>
+{% set u = pct(booked, p.weekly_capacity_hours) %}
+<div class="stats">
+  <div class="stat"><span class="stat-label"><span class="si">{{ icon('check-square', 15) }}</span>Open tasks</span><span class="stat-value">{{ open_rows | length }}</span><span class="stat-note">{{ hours(booked) }} estimated</span></div>
+  <div class="stat"><span class="stat-label"><span class="si">{{ icon('chart', 15) }}</span>Load this week</span><span class="row" style="gap:12px;flex-wrap:nowrap">{{ ring([u, 999] | min, 'red' if u > 100 else 'amber' if u >= 80 else '') }}<span class="stat-note">{{ hours(booked) }} booked of {{ hours(p.weekly_capacity_hours) }} capacity</span></span></div>
+  <div class="stat"><span class="stat-label"><span class="si">{{ icon('clock', 15) }}</span>Logged · 14 days</span><span class="stat-value">{{ hours(logged14) }}</span><span class="stat-note">ATIOS time + Jira worklogs</span></div>
+  <div class="stat"><span class="stat-label"><span class="si">{{ icon('flag', 15) }}</span>Overdue</span><span class="stat-value{{ ' red' if late }}">{{ late }}</span><span class="stat-note">{{ 'On schedule' if not late else 'Past due date' }}</span></div>
+</div>
+<div class="cols">
+  <div class="col-main">
+    <section class="card stack" style="gap:14px" aria-labelledby="d-h">
+      <div class="spread"><h2 id="d-h">Hours per day</h2><span class="small faint">Last 14 days</span></div>
+      {{ bars(daily, 150, 'h', 'Hours per day') }}
+    </section>
+    <section class="card-flush" aria-labelledby="w-h">
+      <div class="card-head"><h2 id="w-h">Current work</h2>{% if open_rows %}<a class="small strong" href="/tasks?assignee={{ p.id }}&status=open">Open in Tasks →</a>{% endif %}</div>
+      {% for t, r, c in open_rows %}{% set dt, urgent = due_text(t.due_date, today) %}
+      <a class="grid-row" href="/tasks/{{ t.id }}" style="grid-template-columns:minmax(0,2fr) minmax(0,1fr) 130px 120px">
+        <span style="min-width:0"><span class="row-title ellipsis">{{ t.title }}</span><span class="row-sub">{{ c.name if c else '' }}</span></span>
+        <span class="small num">{{ hours(t.estimated_hours) }}</span>
+        <span><span class="pill {{ t.status.value }}">{{ STATUS_LABELS[t.status] }}</span></span>
+        <span class="small{{ ' danger-text strong' if t.due_date and t.due_date < today }}">{{ dt if t.due_date else '—' }}</span>
+      </a>
+      {% else %}<div class="empty"><span class="ill">{{ icon('check', 24) }}</span><strong>Nothing open</strong>{% if ws == 'spec' and p.id != me.id %}<span>You can see colleagues' profiles, not their tasks.</span>{% endif %}</div>{% endfor %}
+    </section>
+    {% if done_rows %}
+    <section class="card-flush" aria-labelledby="dn-h">
+      <div class="card-head"><h2 id="dn-h">Recently finished</h2></div>
+      {% for t, r, c in done_rows %}
+      <a class="grid-row" href="/tasks/{{ t.id }}" style="grid-template-columns:24px minmax(0,1fr) 120px"><span class="ok-text">{{ icon('check', 16, 2.4) }}</span><span class="ellipsis">{{ t.title }} <span class="faint small">· {{ c.name if c else '' }}</span></span><span class="small faint">{{ ago(t.updated_at) }}</span></a>
+      {% endfor %}
+    </section>
+    {% endif %}
+  </div>
+  <aside class="col-side">
+    <section class="card stack" style="gap:10px">
+      <span class="section-title">Details</span>
+      <dl class="kv" style="margin:0">
+        <dt>Role</dt><dd>{{ ROLE_LABELS.get(p.role.value) }}</dd>
+        <dt>Workspace</dt><dd>{{ {'admin':'Admin','am':'Account manager','member':'Specialist','ops':'Ops lead'}[p.access_level.value] }}</dd>
+        <dt>Capacity</dt><dd>{{ hours(p.weekly_capacity_hours) }} / week</dd>
+        <dt>Slack</dt><dd>{{ 'Connected' if p.slack_user_id else 'Not linked' }}</dd>
+        {% if clients %}<dt>Accounts</dt><dd>{% for c in clients %}<a href="/clients/{{ c.id }}">{{ c.name }}</a>{{ ', ' if not loop.last }}{% endfor %}</dd>{% endif %}
+      </dl>
+    </section>
+    {% if activity %}
+    <section class="card stack" style="gap:6px">
+      <span class="section-title">Recent activity</span>
+      <ul class="timeline">
+        {% for e in activity %}
+        <li><span class="tdot" style="width:10px;height:10px;margin-top:6px"></span><span class="small" style="min-width:0">
+          {% set what = {'status_changed': 'Moved', 'time_logged': 'Logged ' ~ (e.data.get('hours', '') ) ~ ' h on', 'file_attached': 'Attached a file to', 'edited': 'Edited', 'dispatched': 'Dispatched', 'rejected': 'Rejected', 'draft_replaced': 'Edited draft', 'client_assigned': 'Set client for'}.get(e.action, e.action | replace('_', ' ') | capitalize) %}
+          {{ what }}
+          {% if e.entity_type == 'task' %}<a href="/tasks/{{ e.entity_id }}">{{ task_titles.get(e.entity_id, 'task #' ~ e.entity_id) }}</a>{% if e.action == 'status_changed' %} to {{ e.data.get('to', '') | replace('_', ' ') }}{% endif %}
+          {% else %}request #{{ e.entity_id }}{% endif %}
+          <span class="faint" style="display:block">{{ ago(e.at) }}</span></span></li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

@@ -318,6 +318,8 @@ def process_one(
                 Request.client_id.is_not(None),
                 # voice notes wait for their transcript
                 Request.raw_payload["awaiting_media"].as_boolean().is_not(True),
+                # the AM chose to break it down by hand (manual intake)
+                Request.raw_payload["manual_breakdown"].as_boolean().is_not(True),
             )
             .order_by(Request.id)
             .limit(1)

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}New request · ATIOS{% endblock %}
+{% block content %}
+<a class="back" href="/">← Inbox</a>
+<div class="page-head">
+  <div><span class="eyebrow">Manual intake</span><h1>New client request</h1>
+  <p class="sub">For requests that came by phone, in a meeting or anywhere ATIOS doesn't watch. Paste what the client asked for.</p></div>
+</div>
+{% if errors %}
+<div class="banner bad" role="alert">{{ icon('alert', 20) }}<div class="grow"><strong>Please fix:</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div></div>
+{% endif %}
+{% if not clients %}
+<div class="card empty"><span class="ill">{{ icon('briefcase', 24) }}</span><strong>No clients yet</strong><span>You need at least one client assigned to you. Ask an admin to add it under Setup data.</span></div>
+{% else %}
+<form method="post" action="/requests/new" class="cols">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <section class="card stack col-main" style="gap:18px">
+    <div class="form-grid">
+      <label class="field"><span>Client</span>
+        <select name="client_id" required>
+          <option value="">Choose a client…</option>
+          {% for c in clients %}<option value="{{ c.id }}"{{ ' selected' if (c.id | string) == picked }}>{{ c.name }}</option>{% endfor %}
+        </select></label>
+      <label class="field"><span>From <span class="hint">(optional: who asked)</span></span>
+        <input name="sender" value="{{ form.get('sender', '') }}" placeholder="e.g. Priya at Acme"></label>
+    </div>
+    <label class="field"><span>Title</span>
+      <input name="subject" value="{{ form.get('subject', '') }}" placeholder="e.g. Black Friday email + 3 social posts" required maxlength="300"></label>
+    <label class="field"><span>What the client asked for</span>
+      <textarea name="body" rows="10" placeholder="Paste the message, or write down what was agreed: deliverables, deadlines, links, anything the team needs.">{{ form.get('body', '') }}</textarea></label>
+    <fieldset class="stack" style="border:0;padding:0;margin:0;gap:8px">
+      <legend class="field" style="padding:0;margin-bottom:8px"><span>Breakdown</span></legend>
+      <div class="row" style="gap:12px;align-items:stretch">
+        <label class="choice"><input type="radio" name="mode" value="ai"{{ ' checked' if form.get('mode', 'ai') == 'ai' }}>
+          <span><span class="strong" style="display:flex;align-items:center;gap:6px">{{ icon('sparkle', 16) }} Let ATIOS break it down</span><span class="small muted">The AI drafts tasks, roles, hours and order using this client's playbook. You review before anything is sent.</span></span></label>
+        <label class="choice"><input type="radio" name="mode" value="manual"{{ ' checked' if form.get('mode') == 'manual' }}>
+          <span><span class="strong" style="display:flex;align-items:center;gap:6px">{{ icon('edit', 16) }} I'll break it down myself</span><span class="small muted">Go straight to the task editor.</span></span></label>
+      </div>
+    </fieldset>
+    <div class="row" style="justify-content:flex-end"><a class="btn" href="/">Cancel</a><button class="btn btn-primary btn-lg">{{ icon('plus', 18, 2.4) }} Add request</button></div>
+  </section>
+  <aside class="col-side">
+    <div class="card stack" style="gap:12px">
+      <span class="section-title">What happens next</span>
+      <ol class="timeline">
+        <li><span class="tdot"></span><span><strong>Draft in about a minute.</strong><br><span class="small muted">You get a notification when it's ready.</span></span></li>
+        <li><span class="tdot"></span><span><strong>You review and approve.</strong><br><span class="small muted">Change anything: people, hours, order.</span></span></li>
+        <li><span class="tdot"></span><span><strong>The team is notified.</strong><br><span class="small muted">Each step unlocks when the one before is done.</span></span></li>
+      </ol>
+    </div>
+  </aside>
+</form>
+{% endif %}
+{% endblock %}

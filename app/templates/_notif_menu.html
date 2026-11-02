@@ -1,0 +1,9 @@
+{% from "_icons.html" import icon %}
+{% for n in items %}
+<a class="notif{{ ' unread' if not n.read_at }}" href="{{ n.link or '/notifications' }}">
+  <span class="ico {{ n.kind }}">{{ icon(NOTIF_ICONS.get(n.kind, 'bell'), 16) }}</span>
+  <span style="flex:1;min-width:0"><span class="t" style="display:block">{{ n.title }}</span>{% if n.body %}<span class="b ellipsis" style="display:block">{{ n.body }}</span>{% endif %}<span class="tiny faint">{{ ago(n.created_at) }}</span></span>
+</a>
+{% else %}
+<div class="empty" style="padding:32px 20px"><span class="ill">{{ icon('bell', 24) }}</span><strong>You're all caught up</strong><span class="small">New drafts, ready tasks and mentions show up here.</span></div>
+{% endfor %}

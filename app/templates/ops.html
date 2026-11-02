@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_charts.html" import bars %}
 {% block title %}Operations · ATIOS{% endblock %}
 {% block content %}
 <header class="page-head">
@@ -11,16 +12,27 @@
 </header>
 
 <section class="stats" aria-label="Headline numbers">
-  <div class="stat"><span class="stat-label">AI drafts approved as-is or lightly edited</span>
+  <div class="stat"><span class="stat-label"><span class="si">{{ icon('sparkle', 15) }}</span>AI drafts approved as-is</span>
     <span class="stat-value{{ ' green' if approved_as_is_pct is not none and approved_as_is_pct >= 60 else (' red' if approved_as_is_pct is not none else '') }}">{{ approved_as_is_pct ~ '%' if approved_as_is_pct is not none else '—' }}</span>
     <span class="stat-note">Pilot target 60%{% if edit_total %} · {{ edits.unchanged + edits.minor }} of {{ edit_total }} drafts{% endif %}</span></div>
-  <div class="stat"><span class="stat-label">Tasks in flight</span><span class="stat-value">{{ flight.total }}</span>
+  <div class="stat"><span class="stat-label"><span class="si">{{ icon('arrow-right', 15) }}</span>Tasks in flight</span><span class="stat-value">{{ flight.total }}</span>
     <span class="stat-note">{{ flight.ready }} ready · {{ flight.in_progress }} in progress · {{ flight.in_review }} in review · {{ flight.blocked }} waiting</span></div>
-  <div class="stat"><span class="stat-label">Past due</span><span class="stat-value{{ ' red' if breaches }}">{{ breaches | length }}</span>
+  <div class="stat"><span class="stat-label"><span class="si">{{ icon('flag', 15) }}</span>Past due</span><span class="stat-value{{ ' red' if breaches }}">{{ breaches | length }}</span>
     <span class="stat-note">{{ stuck | length }} blocked more than 3 days</span></div>
-  <div class="stat"><span class="stat-label">Needs attention</span><span class="stat-value{{ ' red' if health.failed_requests or health.failed_alerts }}">{{ health.failed_requests + health.unmatched_requests + health.unassigned_open_tasks }}</span>
+  <div class="stat"><span class="stat-label"><span class="si">{{ icon('alert', 15) }}</span>Needs attention</span><span class="stat-value{{ ' red' if health.failed_requests or health.failed_alerts }}">{{ health.failed_requests + health.unmatched_requests + health.unassigned_open_tasks }}</span>
     <span class="stat-note">{{ health.failed_requests }} failed breakdowns · {{ health.unmatched_requests }} unknown senders · {{ health.unassigned_open_tasks }} unassigned</span></div>
 </section>
+
+<div class="cols">
+  <section class="card stack col-half" aria-labelledby="hw-h" style="gap:12px">
+    <div class="spread"><h2 id="hw-h">Hours logged per week</h2><span class="tiny muted">All clients · ATIOS + Jira</span></div>
+    {{ bars(hours_weekly, 160, 'h', 'Hours logged per week') }}
+  </section>
+  <section class="card stack col-half" aria-labelledby="dw-h" style="gap:12px">
+    <div class="spread"><h2 id="dw-h">Tasks finished per week</h2><span class="tiny muted">Last 8 weeks</span></div>
+    {{ bars(done_weekly, 160, 'tasks', 'Tasks finished per week') }}
+  </section>
+</div>
 
 <div class="cols">
   <section class="card stack col-half" aria-labelledby="load-h" style="gap:16px">

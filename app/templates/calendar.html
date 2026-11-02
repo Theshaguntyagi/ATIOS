@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Calendar · ATIOS{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ first.strftime('%B %Y') }}</h1>
+    <p class="sub">{{ due_open }} open task{{ 's' if due_open != 1 }} due this month{% if late %} · <span class="danger-text strong">{{ late }} overdue</span>{% endif %}{% if ws == 'spec' %} · only your work{% endif %}</p></div>
+  <div class="row">
+    <a class="btn btn-sm" href="/calendar?month={{ prev }}" aria-label="Previous month">{{ icon('chevron-left', 16) }}</a>
+    <a class="btn btn-sm" href="/calendar">Today</a>
+    <a class="btn btn-sm" href="/calendar?month={{ next }}" aria-label="Next month">{{ icon('chevron-right', 16) }}</a>
+  </div>
+</div>
+<div class="legend small">
+  <span><span class="swatch" style="background:var(--blue)"></span>Ready</span>
+  <span><span class="swatch" style="background:var(--amber)"></span>In progress</span>
+  <span><span class="swatch" style="background:var(--violet)"></span>In review</span>
+  <span><span class="swatch" style="background:var(--faint)"></span>Waiting</span>
+  <span><span class="swatch" style="background:var(--green)"></span>Done</span>
+  <span><span class="swatch" style="background:var(--red)"></span>Overdue</span>
+</div>
+<section class="card-flush" aria-label="Month">
+  <div class="cal">
+    {% for d in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] %}<div class="cal-h">{{ d }}</div>{% endfor %}
+    {% for week in weeks %}{% for d in week %}{% set evs = by_day.get(d, []) %}
+    <div class="cal-d{{ ' other' if d.month != first.month }}{{ ' today' if d == today }}{{ ' empty-day' if not evs and d != today }}">
+      <span class="cal-n" title="{{ d.strftime('%A %d %B') }}">{{ d.day }}</span>
+      <span class="sr-only">{{ d.strftime('%A %d %B') }}</span>
+      {% for t, r, c in evs[:4] %}
+      {% set late_ev = t.status.value not in ('done',) and d < today %}
+      <a class="cal-ev {{ 'late' if late_ev else t.status.value }}" href="/tasks/{{ t.id }}" title="{{ t.title }} · {{ c.name if c else '' }} · {{ names.get(t.assignee_id, 'Unassigned') }}">
+        <span class="ellipsis">{{ t.title }}</span></a>
+      {% endfor %}
+      {% if evs | length > 4 %}<span class="cal-more" title="{% for t, r, c in evs[4:] %}{{ t.title }}{{ '; ' if not loop.last }}{% endfor %}">+{{ evs | length - 4 }} more</span>{% endif %}
+    </div>
+    {% endfor %}{% endfor %}
+  </div>
+</section>
+{% endblock %}

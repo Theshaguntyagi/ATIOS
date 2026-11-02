@@ -277,6 +277,22 @@ class TaskAttachment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class Notification(Base):
+    """In-app notification (the bell). Written in the same transaction as the event."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (Index("ix_notifications_member_unread", "member_id", "read_at"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("team_members.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(32))
+    title: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text, server_default="")
+    link: Mapped[str] = mapped_column(String(300), server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class OutboxEvent(Base):
     """Side effects (Slack, Jira, email), written in the same transaction as the state change."""
 

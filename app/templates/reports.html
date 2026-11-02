@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Time reports · ATIOS{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Time reports</h1><p class="sub">Hours logged in ATIOS and synced from Jira{% if ws == 'spec' %}, yours only{% elif ws == 'am' %}, for your clients{% endif %}.</p></div>
+  <a class="btn" href="/reports.csv?{{ export_q }}">{{ icon('download', 16) }} Export CSV</a>
+</div>
+<section class="card-flush">
+  <form class="filters" method="get" action="/reports" data-autosubmit>
+    <label class="row small" style="gap:6px">From <input type="date" name="from" value="{{ start }}" style="width:auto;height:36px"></label>
+    <label class="row small" style="gap:6px">To <input type="date" name="to" value="{{ end }}" style="width:auto;height:36px"></label>
+    <div class="seg" style="margin-left:8px">
+      {% for k, l in [('person','By person'),('client','By client'),('day','By day')] %}
+      <a href="?from={{ start }}&to={{ end }}&by={{ k }}" class="{{ 'on' if by == k }}">{{ l }}</a>
+      {% endfor %}
+    </div>
+    <input type="hidden" name="by" value="{{ by }}">
+    <span class="small" style="margin-left:auto"><span class="faint">Total</span> <strong class="num" style="font-size:18px">{{ hours(total) }}</strong></span>
+  </form>
+  <div class="stack" style="padding:20px;gap:12px">
+    {% for label, h in groups %}
+    <div class="hbar"><span class="ellipsis small strong">{{ label }}</span><span class="track"><div style="width:{{ pct(h, groups | map(attribute=1) | max) }}%"></div></span><span class="small num strong" style="text-align:right">{{ hours(h) }}</span></div>
+    {% else %}
+    <div class="empty"><span class="ill">{{ icon('clock', 24) }}</span><strong>No time logged in this period</strong><span>Log time on a task, or link Jira to sync worklogs.</span></div>
+    {% endfor %}
+  </div>
+</section>
+{% if rows %}
+<section class="card-flush" aria-labelledby="e-h">
+  <div class="card-head"><h2 id="e-h">Entries</h2><span class="small faint">{{ rows | length }}</span></div>
+  <div class="scroll-x">
+    <div class="grid-row grid-head report-grid"><span>Date</span><span>Person</span><span>Client</span><span>Task</span><span>Hours</span></div>
+    {% for r in rows | reverse %}
+    <a class="grid-row report-grid" href="/tasks/{{ r.task_id }}">
+      <span class="small num">{{ r.day.strftime('%a %d %b') }}</span>
+      <span class="small ellipsis">{{ names.get(r.member_id, '—') }}</span>
+      <span class="small ellipsis">{{ client_names.get(r.client_id, '—') }}</span>
+      <span style="min-width:0"><span class="small strong ellipsis" style="display:block">{{ titles.get(r.task_id, '') }}</span>{% if r.note %}<span class="row-sub">{{ r.note }}</span>{% endif %}</span>
+      <span class="small num strong">{{ hours(r.hours) }}{% if r.source == 'jira' %} <span class="pill pill-sm">Jira</span>{% endif %}</span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_charts.html" import bars, ring, who %}
+{% block title %}{{ client.name }} · ATIOS{% endblock %}
+{% block content %}
+<a class="back" href="/clients">← Clients</a>
+<div class="page-head">
+  <div class="row" style="gap:16px;flex-wrap:nowrap">
+    <span class="avatar lg {{ avc(client.id + 3) }}" style="border-radius:16px">{{ initials(client.name) }}</span>
+    <div><h1>{{ client.name }}</h1>
+      <p class="sub" style="margin-top:2px">Account manager: {{ names.get(client.account_manager_id, 'not set') }}{% if client.jira_project_key %} · Jira {{ client.jira_project_key }}{% endif %} · client since {{ client.created_at.strftime('%b %Y') }}</p></div>
+  </div>
+  {% if can_manage %}<div class="row">
+    <a class="btn" href="/ops/ai#client-{{ client.id }}">{{ icon('star', 16) }} Playbook &amp; lessons</a>
+    <a class="btn btn-primary" href="/requests/new?client={{ client.id }}">{{ icon('plus', 16, 2.4) }} New request</a>
+  </div>{% endif %}
+</div>
+
+<div class="stats">
+  <div class="stat"><span class="stat-label"><span class="si">{{ icon('check-square', 15) }}</span>Open tasks</span><span class="stat-value">{{ tasks | length }}</span><span class="stat-note">{{ done30 }} finished in the last 30 days</span></div>
+  <div class="stat"><span class="stat-label"><span class="si">{{ icon('flag', 15) }}</span>Overdue</span><span class="stat-value{{ ' red' if late }}">{{ late }}</span><span class="stat-note">{{ 'All on schedule' if not late else 'Past their due date' }}</span></div>
+  <div class="stat"><span class="stat-label"><span class="si">{{ icon('clock', 15) }}</span>Hours this month</span><span class="stat-value">{{ hours(month_used) }}</span><span class="stat-note">{{ hours(used) }} logged in total</span></div>
+  <div class="stat"><span class="stat-label"><span class="si">{{ icon('briefcase', 15) }}</span>Retainer</span>
+    {% if client.budget_hours %}{% set p = pct(used, client.budget_hours) %}
+    <span class="row" style="gap:12px;flex-wrap:nowrap">{{ ring(p, 'red' if p >= 90 else 'amber' if p >= 75 else '') }}<span class="stat-note">{{ hours(used) }} of {{ hours(client.budget_hours) }}<br>{{ hours(client.budget_hours - used) if used < client.budget_hours else 'Over budget' }} {{ 'left' if used < client.budget_hours }}</span></span>
+    {% else %}<span class="stat-value" style="font-size:20px">Not set</span><span class="stat-note">Set a budget in Setup data</span>{% endif %}
+  </div>
+</div>
+
+<div class="cols">
+  <div class="col-main">
+    <section class="card stack" aria-labelledby="hw-h" style="gap:14px">
+      <div class="spread"><h2 id="hw-h">Hours logged per week</h2><span class="small faint">Last 12 weeks · ATIOS + Jira</span></div>
+      {{ bars(trend, 170, 'h', 'Hours logged per week') }}
+    </section>
+
+    <section class="card-flush" aria-labelledby="ot-h">
+      <div class="card-head"><h2 id="ot-h">Open work</h2><a class="small strong" href="/tasks?client={{ client.id }}&status=open">See in Tasks →</a></div>
+      <div class="scroll-x">
+      {% for t, r, c in tasks %}{% set dt, urgent = due_text(t.due_date, today) %}
+      <a class="grid-row" href="/tasks/{{ t.id }}" style="grid-template-columns:minmax(0,2.4fr) minmax(0,1.3fr) 130px 120px;min-width:620px">
+        <span style="min-width:0"><span class="row-title ellipsis">{{ t.title }}</span><span class="row-sub">{{ request_title(r) }}</span></span>
+        <span>{% if t.assignee_id %}{{ who(t.assignee_id, names.get(t.assignee_id, '?')) }}{% else %}<span class="small faint">Unassigned</span>{% endif %}</span>
+        <span><span class="pill {{ t.status.value }}">{{ STATUS_LABELS[t.status] }}</span></span>
+        <span class="small{{ ' danger-text strong' if t.due_date and t.due_date < today }}">{{ dt if t.due_date else '—' }}</span>
+      </a>
+      {% else %}
+      <div class="empty"><span class="ill">{{ icon('check', 24) }}</span><strong>Nothing open</strong><span>All work for {{ client.name }} is done.</span></div>
+      {% endfor %}
+      </div>
+    </section>
+
+    <section class="card-flush" aria-labelledby="rq-h">
+      <div class="card-head"><h2 id="rq-h">Requests</h2><span class="small faint">Latest {{ reqs | length }}</span></div>
+      {% for r in reqs %}
+      {% set link = '/requests/' ~ r.id if can_manage else '' %}
+      <{{ 'a' if link else 'div' }} class="grid-row{{ ' hover' if link }}"{% if link %} href="{{ link }}"{% endif %} style="grid-template-columns:40px minmax(0,1fr) 90px 150px 110px">
+        <span class="src {{ r.source.value }}">{{ icon(SOURCE_ICONS[r.source.value], 16) }}</span>
+        <span style="min-width:0"><span class="row-title ellipsis">{{ request_title(r) }}</span><span class="row-sub">{{ r.summary or SOURCE_LABELS[r.source.value] }}</span></span>
+        <span class="small num">{{ req_tasks.get(r.id, 0) }} tasks</span>
+        <span><span class="pill {{ r.status.value }}">{{ {'received':'Waiting for breakdown','drafted':'Draft to review','dispatched':'Dispatched','rejected':'Rejected','failed':'Needs manual breakdown'}[r.status.value] }}</span></span>
+        <span class="small faint">{{ ago(r.created_at) }}</span>
+      </{{ 'a' if link else 'div' }}>
+      {% else %}<div class="empty">No requests yet.</div>{% endfor %}
+    </section>
+  </div>
+
+  <aside class="col-side">
+    <section class="card stack" style="gap:12px">
+      <span class="section-title">Who worked on it · 30 days</span>
+      {% for mid, h in by_person %}
+      <div class="hbar" style="grid-template-columns:minmax(0,1.5fr) minmax(40px,1fr) 52px">
+        {{ who(mid, names.get(mid, 'Unassigned')) }}
+        <span class="track"><div style="width:{{ pct(h, by_person[0][1]) }}%"></div></span>
+        <span class="small strong num" style="text-align:right">{{ hours(h) }}</span>
+      </div>
+      {% else %}<span class="small faint">No time logged in the last 30 days.</span>{% endfor %}
+    </section>
+    <section class="card stack" style="gap:10px">
+      <span class="section-title">Contacts</span>
+      {% for ct in contacts %}
+      <span class="row small" style="gap:8px;flex-wrap:nowrap"><span class="src {{ ct.channel.value }}" style="width:26px;height:26px">{{ icon(SOURCE_ICONS[ct.channel.value], 13) }}</span><span class="ellipsis">{{ ct.identity }}</span></span>
+      {% else %}<span class="small faint">No sender addresses yet. Requests from unknown senders go to triage.</span>{% endfor %}
+      {% if boxes %}<span class="section-title" style="margin-top:8px">Mailboxes watched</span>
+      {% for b in boxes %}<span class="row small" style="gap:8px">{{ icon('mail', 14) }} {{ b.address }} <span class="dot {{ 'green' if b.is_active and not b.last_error else 'red' }}"></span></span>{% endfor %}{% endif %}
+    </section>
+    {% set pb = client.playbook or {} %}
+    <section class="card stack" style="gap:10px">
+      <span class="section-title">Playbook</span>
+      <span class="small" style="color:var(--ink-2)">{{ pb.get('rules') or 'No rules written yet.' }}</span>
+      {% if pb.get('lessons') %}<span class="small faint">{{ pb.get('lessons') | length }} lesson{{ 's' if pb.get('lessons') | length != 1 }} from past corrections</span>{% endif %}
+      {% if pb.get('deliverable_templates') %}<div class="row" style="gap:6px">{% for name in pb.get('deliverable_templates') %}<span class="pill outline">{{ name }}</span>{% endfor %}</div>{% endif %}
+      <span class="tiny faint">Last reviewed {{ ago(client.playbook_reviewed_at) if client.playbook_reviewed_at else 'never' }}</span>
+    </section>
+  </aside>
+</div>
+{% endblock %}

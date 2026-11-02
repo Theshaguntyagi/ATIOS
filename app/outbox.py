@@ -16,8 +16,15 @@ class EventType:
     TRANSCRIBE_MEDIA = "transcribe_media"  # voice note -> text, then release the request
     PLAYBOOK_REVIEW_DUE = "playbook_review_due"  # notify AM: playbook needs its periodic check
     TEST_MESSAGE = "test_message"  # admin-triggered check that alerts are delivered
+    TASK_ASSIGNED = "task_assigned"  # notify a person: a live task was (re)assigned to them
+    MENTIONED = "mentioned"  # notify a person: @mentioned in a task comment
 
 
 def enqueue(session: Session, event_type: str, payload: dict[str, Any]) -> None:
-    """Record a side effect in the caller's transaction. Sent later by the outbox worker."""
+    """Record a side effect in the caller's transaction. Sent later by the outbox worker.
+
+    Events that alert a person also get an in-app notification in the same transaction."""
+    from app import notifications
+
     session.add(OutboxEvent(event_type=event_type, payload=payload))
+    notifications.from_event(session, event_type, payload)

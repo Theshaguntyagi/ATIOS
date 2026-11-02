@@ -151,6 +151,18 @@ def render(session: Session, event: OutboxEvent, settings: Settings) -> Message:
             f"Couldn't break down request #{req.id} automatically. "
             f"Please break it down manually:\n{settings.base_url}/requests/{req.id}",
         )
+    if event.event_type in (EventType.TASK_ASSIGNED, EventType.MENTIONED):
+        task = _task(session, p["task_id"])
+        dest = _destination(session.get(TeamMember, p["member_id"]), settings)
+        if dest is None:
+            raise Undeliverable(f"member {p['member_id']} has no active Slack ID")
+        by = session.get(TeamMember, p["by"]) if p.get("by") else None
+        who = by.name if by else "Someone"
+        if event.event_type == EventType.TASK_ASSIGNED:
+            return Message(dest, f"{who} assigned you *{task.title}*\n"
+                                 f"{settings.base_url}/tasks/{task.id}")
+        return Message(dest, f"{who} mentioned you on *{task.title}*: "
+                             f"{p.get('excerpt', '')}\n{settings.base_url}/tasks/{task.id}")
     raise UnknownEvent(f"unknown event type {event.event_type!r}")
 
 

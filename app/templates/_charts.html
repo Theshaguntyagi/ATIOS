@@ -1,0 +1,39 @@
+{#- Inline SVG charts: no chart library, theme-aware through CSS classes. -#}
+{%- macro bars(series, height=150, unit='h', label='Chart') -%}
+{%- set n = series | length -%}
+{%- set top = (series | map(attribute=1) | max) if n else 0 -%}
+{%- set top = top if top and top > 0 else 1 -%}
+{%- set bw = 44 -%}{%- set w = n * bw -%}{%- set ch = height - 34 -%}
+<svg class="chart" viewBox="0 0 {{ w }} {{ height }}" role="img" aria-label="{{ label }}" style="max-height:{{ height + 40 }}px">
+  <line class="grid" x1="0" x2="{{ w }}" y1="{{ ch + 14 }}" y2="{{ ch + 14 }}"></line>
+  {%- for lbl, v in series %}
+    {%- set bh = (v / top * ch) if v else 0 -%}
+    {%- set x = loop.index0 * bw + 9 -%}
+    <rect class="bar{{ ' dim' if not loop.last }}" x="{{ x }}" y="{{ ch + 14 - bh }}" width="{{ bw - 18 }}" height="{{ [bh, 0.01] | max }}" rx="4"><title>{{ lbl }}: {{ '%.1f' | format(v) }} {{ unit }}</title></rect>
+    {%- if v %}<text class="val" x="{{ x + (bw - 18) / 2 }}" y="{{ ch + 9 - bh }}" text-anchor="middle">{{ ('%.1f' | format(v)).rstrip('0').rstrip('.') }}</text>{% endif %}
+    <text x="{{ x + (bw - 18) / 2 }}" y="{{ height - 4 }}" text-anchor="middle">{{ lbl }}</text>
+  {%- endfor %}
+</svg>
+{%- endmacro -%}
+
+{%- macro spark(values, w=96, h=30) -%}
+{%- set n = values | length -%}
+{%- if n > 1 -%}
+{%- set top = values | max -%}{%- set top = top if top and top > 0 else 1 -%}
+{%- set step = w / (n - 1) -%}
+{%- set ns = namespace(d='') -%}
+{%- for v in values -%}{%- set ns.d = ns.d ~ ('M' if loop.first else 'L') ~ ('%.1f' | format(loop.index0 * step)) ~ ',' ~ ('%.1f' | format(h - 2 - (v / top) * (h - 4))) -%}{%- endfor -%}
+<svg class="spark" width="{{ w }}" height="{{ h }}" viewBox="0 0 {{ w }} {{ h }}" aria-hidden="true">
+  <path class="area" d="{{ ns.d }}L{{ w }},{{ h }}L0,{{ h }}Z"></path>
+  <path class="line" d="{{ ns.d }}"></path>
+</svg>
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro ring(p, cls='') -%}
+<span class="ring {{ cls }}" style="--p:{{ p }}"><span>{{ p }}%</span></span>
+{%- endmacro -%}
+
+{%- macro who(id, name, size='xs') -%}
+<span class="who"><span class="avatar {{ size }} {{ avc(id) }}">{{ initials(name) }}</span><span class="n">{{ name }}</span></span>
+{%- endmacro -%}

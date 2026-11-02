@@ -37,6 +37,21 @@ Each role lands in its own workspace (own colour, sidebar and home page):
    pick one and the request becomes eligible for the AI.
 5. **Ops dashboard (PRD §3, Ops lead):** sign in as Omar.
 
+### Everything else to try
+| Where | What |
+|---|---|
+| **Ctrl+K** (or `/`) anywhere | Search tasks, requests, clients, people and pages; arrow keys + Enter |
+| Bell (top bar) | Drafts ready, tasks ready, @mentions, comments, hand-offs; "Mark all read" |
+| **+ New request** (AM/Admin) | Add a request that came by phone/meeting; let the AI break it down or do it yourself |
+| All tasks → **Board** | Drag cards between columns (illegal moves are refused); filters; **Export CSV** |
+| Task page → **Edit details** (AM/Admin) | Reassign (new person is notified), due date, estimate, brief |
+| Task comments | Type `@Dee` to notify Dee (Slack/Teams + bell) |
+| Calendar | Month view of due dates, overdue in red |
+| Clients → a client | Retainer ring, hours per week, open work, requests, who worked on it, contacts, playbook |
+| Team → a person | Load vs capacity, hours per day, current work, recent activity |
+| Time reports | By person / client / day for any date range, **Export CSV** |
+| Moon icon | Dark mode (remembered per browser) |
+
 ## 3. Compare with the PRD
 ```powershell
 uv run python -m scripts.prd_check

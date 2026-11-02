@@ -23,7 +23,7 @@ from pydantic import ValidationError
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app import audit, integrations, metrics, playbooks, ui
+from app import audit, integrations, metrics, notifications, playbooks, reports, task_edits, ui
 from app.audit import member_actor
 from app.auth import SESSION_KEY
 from app.config import Settings
@@ -86,6 +86,15 @@ STAGE = {S.READY: 0, S.IN_PROGRESS: 1, S.IN_REVIEW: 2, S.DONE: 3}
 
 class NeedsLogin(Exception):
     pass
+
+
+def flash(request: Request, text: str, kind: str = "ok") -> None:
+    """A toast shown on the next page render."""
+    request.session["flash"] = [*request.session.get("flash", []), {"text": text, "kind": kind}]
+
+
+def wants_json(request: Request) -> bool:
+    return "application/json" in request.headers.get("accept", "")
 
 
 # ---------------------------------------------------------------- permissions
@@ -262,13 +271,16 @@ def build_router(
 
     def render(request: Request, name: str, ctx: dict, status: int = 200) -> HTMLResponse:
         m: TeamMember | None = ctx.get("me")
-        path = request.url.path
-        active = path if path in ("/", "/done", "/inflight", "/queue", "/ops", "/ops/ai",
-                                  "/settings") else "/"
-        shell: dict[str, Any] = {"csrf": csrf_token(request), "active_href": active}
+        shell: dict[str, Any] = {"csrf": csrf_token(request),
+                                 "flashes": request.session.pop("flash", [])}
         if m is not None:
             with factory() as s:
-                shell.update(ws=ui.workspace_for(m), nav=ui.nav_for(s, m))
+                nav = ui.nav_for(s, m)
+                shell.update(ws=ui.workspace_for(m), nav=nav,
+                             unread=notifications.unread_count(s, m.id),
+                             can_create=m.access_level in (AccessLevel.AM, AccessLevel.ADMIN))
+            shell["active_href"] = ctx.get("active_href") or ui.active_href(
+                nav, request.url.path, str(request.url.query))
         return TEMPLATES.TemplateResponse(request, name, {**shell, **ctx}, status_code=status)
 
     def load_request(s: Session, rid: int, m: TeamMember) -> tuple[WorkRequest, Client | None]:
@@ -337,6 +349,7 @@ def build_router(
                 "past_due": sum(1 for _, due in open_tasks if due and due < today),
             }
         return render(request, "inbox.html", {"me": m, "rows": rows, "tab": tab, "counts": counts,
+                                              "greeting": ui.greeting(),
                                               "stats": stats, "is_admin": is_admin(m)})
 
     @router.get("/inflight", response_class=HTMLResponse)
@@ -479,6 +492,8 @@ def build_router(
                                      .order_by(TimeEntry.id)).all()
             jira_seconds = s.scalar(select(func.coalesce(func.sum(JiraWorklog.seconds), 0))
                                     .where(JiraWorklog.task_id == task.id)) or 0
+            members = list(s.scalars(select(TeamMember).where(TeamMember.is_active.is_(True))
+                                     .order_by(TeamMember.name)))
             siblings = list(s.scalars(select(Task).where(Task.request_id == req.id)))
             edges = list(s.scalars(select(TaskEdge).where(
                 TaskEdge.child_id.in_([t.id for t in siblings])))) if siblings else []
@@ -496,6 +511,7 @@ def build_router(
             "can_upload": can_change_task(m, task, client),
             "can_manage": can_manage_request(m, client),
             "max_upload_mb": settings.max_upload_mb,
+            "members": members,
             "time_entries": time_entries, "jira_hours": Decimal(jira_seconds) / 3600,
             "logged_hours": logged.quantize(Decimal("0.01")),
             "back_href": "/" if mine or ui.workspace_for(m) in ("spec", "ops") else
@@ -505,7 +521,7 @@ def build_router(
         })
 
     @router.post("/tasks/{task_id}/time", dependencies=[Depends(check_csrf)])
-    def log_time(task_id: int, hours: str = Form(...), note: str = Form(""),
+    def log_time(request: Request, task_id: int, hours: str = Form(...), note: str = Form(""),
                  m: TeamMember = Depends(member)):
         try:
             value = Decimal(hours)
@@ -524,6 +540,7 @@ def build_router(
                             note=note.strip()[:300]))
             audit.record(s, member_actor(m.id), "task", task_id, "time_logged",
                          hours=str(value))
+        flash(request, f"Logged {ui.hours(value)}")
         return RedirectResponse(f"/tasks/{task_id}#time", status_code=303)
 
     # ------------------------------------------------------------ ops, AI quality, settings
@@ -554,6 +571,16 @@ def build_router(
                            "in_review": counts.get(S.IN_REVIEW, 0),
                            "blocked": counts.get(S.BLOCKED, 0)},
             }
+            today = datetime.now(UTC).date()
+            ctx["hours_weekly"] = reports.weekly(
+                reports.time_rows(s, today - timedelta(weeks=8), today), 8, today)
+            done_at = s.scalars(select(AuditEvent.at).where(
+                AuditEvent.entity_type == "task", AuditEvent.action == "status_changed",
+                AuditEvent.data["to"].astext == S.DONE.value,
+                AuditEvent.at >= datetime.now(UTC) - timedelta(weeks=8)))
+            done_rows = [reports.TimeRow(at.date(), None, None, 0, Decimal(1), "", "")
+                         for at in done_at]
+            ctx["done_weekly"] = reports.weekly(done_rows, 8, today)
         total = sum(ctx["edits"].values())
         ctx["edit_total"] = total
         ctx["approved_as_is_pct"] = (
@@ -631,7 +658,8 @@ def build_router(
     # ------------------------------------------------------------ task collaboration
 
     @router.post("/tasks/{task_id}/comments", dependencies=[Depends(check_csrf)])
-    def add_comment(task_id: int, body: str = Form(...), m: TeamMember = Depends(member)):
+    def add_comment(request: Request, task_id: int, body: str = Form(...),
+                    m: TeamMember = Depends(member)):
         text = body.strip()
         if not text:
             raise HTTPException(400, "comment is empty")
@@ -640,10 +668,13 @@ def build_router(
             if not can_change_task(m, task, client) and m.access_level == AccessLevel.MEMBER:
                 raise HTTPException(403, "not your task")
             s.add(TaskComment(task_id=task_id, author_id=m.id, body=text[:10_000]))
+            task_edits.on_comment(s, task, client, m, text)
+        flash(request, "Comment posted")
         return RedirectResponse(f"/tasks/{task_id}#comments", status_code=303)
 
     @router.post("/tasks/{task_id}/attachments", dependencies=[Depends(check_csrf)])
-    async def upload(task_id: int, file: UploadFile, m: TeamMember = Depends(member)):
+    async def upload(request: Request, task_id: int, file: UploadFile,
+                     m: TeamMember = Depends(member)):
         data = await file.read(max_upload + 1)
         if len(data) > max_upload:
             raise HTTPException(413, f"file is larger than {settings.max_upload_mb} MB")
@@ -660,6 +691,7 @@ def build_router(
             s.add(TaskAttachment(task_id=task_id, uploaded_by=m.id, original_name=name,
                                  content_type=ctype, size_bytes=len(data), storage_key=key))
             audit.record(s, member_actor(m.id), "task", task_id, "file_attached", name=name)
+        flash(request, f"Uploaded {name}")
         return RedirectResponse(f"/tasks/{task_id}#files", status_code=303)
 
     @router.get("/attachments/{attachment_id}")
@@ -703,8 +735,16 @@ def build_router(
             try:
                 transition_status(s, task_id, target, actor=member_actor(m.id))
             except InvalidTransition as exc:
-                raise HTTPException(409, str(exc)) from exc
-        return RedirectResponse(f"/tasks/{task_id}", status_code=303)
+                raise HTTPException(409, f"That move isn't allowed from here ({exc})") from exc
+            task_edits.on_status(s, task, client, m, target)
+            label = ui.STATUS_LABELS[task.status]
+            new_status = task.status.value
+        if wants_json(request):
+            return {"ok": True, "status": new_status, "label": label}
+        flash(request, f"Moved to {label}")
+        back = request.headers.get("referer", "")
+        return RedirectResponse(back if "/tasks?" in back else f"/tasks/{task_id}",
+                                status_code=303)
 
     # ------------------------------------------------------------ request review / approval
 
@@ -745,7 +785,7 @@ def build_router(
             "clients": clients, "raw": req.raw_payload or {},
         }, status)
 
-    @router.get("/requests/{rid}", response_class=HTMLResponse)
+    @router.get("/requests/{rid:int}", response_class=HTMLResponse)
     def request_detail(request: Request, rid: int, m: TeamMember = Depends(member)):
         with factory() as s:
             req, client = load_request(s, rid, m)
@@ -773,31 +813,37 @@ def build_router(
                 return _request_page(request, s, m, req, client, rows=[r for r in rows if r.title],
                                      errors=format_errors(exc), summary=summary,
                                      priority=priority, status=422)
+        flash(request, "Draft saved")
         return RedirectResponse(f"/requests/{rid}", status_code=303)
 
     @router.post("/requests/{rid}/approve", dependencies=[Depends(check_csrf)])
-    def approve(rid: int, m: TeamMember = Depends(member)):
+    def approve(request: Request, rid: int, m: TeamMember = Depends(member)):
         with factory.begin() as s:
             load_request(s, rid, m)
             try:
-                dispatch_request(s, rid, actor=member_actor(m.id))
+                tasks = dispatch_request(s, rid, actor=member_actor(m.id))
             except InvalidRequestState as exc:
                 raise HTTPException(409, str(exc)) from exc
+            notifications.resolve(s, f"/requests/{rid}")
+        flash(request, f"Dispatched {len(tasks)} tasks to the team")
         return RedirectResponse(f"/requests/{rid}", status_code=303)
 
     @router.post("/requests/{rid}/reject", dependencies=[Depends(check_csrf)])
-    def reject(rid: int, reason: str = Form(""), m: TeamMember = Depends(member)):
+    def reject(request: Request, rid: int, reason: str = Form(""),
+               m: TeamMember = Depends(member)):
         with factory.begin() as s:
             load_request(s, rid, m)
             try:
                 reject_draft(s, rid, reason.strip() or None, actor=member_actor(m.id))
             except InvalidRequestState as exc:
                 raise HTTPException(409, str(exc)) from exc
+            notifications.resolve(s, f"/requests/{rid}")
+        flash(request, "Draft rejected. Nothing was sent to the team.", "info")
         return RedirectResponse(f"/requests/{rid}", status_code=303)
 
     @router.post("/requests/{rid}/client", dependencies=[Depends(check_csrf)])
-    def set_client(rid: int, client_id: int = Form(...), remember_sender: str = Form(""),
-                   m: TeamMember = Depends(member)):
+    def set_client(request: Request, rid: int, client_id: int = Form(...),
+                   remember_sender: str = Form(""), m: TeamMember = Depends(member)):
         if not is_admin(m):
             raise HTTPException(403, "only admins can triage unmatched requests")
         with factory.begin() as s:
@@ -806,6 +852,12 @@ def build_router(
                               actor=member_actor(m.id))
             except TriageError as exc:
                 raise HTTPException(409, str(exc)) from exc
+        flash(request, "Client set. ATIOS will break the request down shortly.")
         return RedirectResponse(f"/requests/{rid}", status_code=303)
 
+    from app import web_pages
+
+    web_pages.register(router, web_pages.Ctx(
+        factory=factory, settings=settings, member=member, render=render,
+        check_csrf=check_csrf, load_task=load_task, scoped=scoped))
     return router

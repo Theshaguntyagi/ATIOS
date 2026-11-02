@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Notifications · ATIOS{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Notifications</h1><p class="sub">Drafts to review, work that's ready, mentions and hand-offs.</p></div>
+  {% if items | selectattr('read_at', 'none') | list %}
+  <form method="post" action="/notifications/read"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">{{ icon('check', 16) }} Mark all read</button></form>
+  {% endif %}
+</div>
+<section class="card-flush" aria-label="Notifications">
+  {% for n in items %}
+  <form method="post" action="/notifications/read" class="notif{{ ' unread' if not n.read_at }}" style="margin:0">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ n.id }}"><input type="hidden" name="go" value="{{ n.link or '/notifications' }}">
+    <span class="ico {{ n.kind }}">{{ icon(NOTIF_ICONS.get(n.kind, 'bell'), 16) }}</span>
+    <span style="flex:1;min-width:0">
+      <button class="t" style="all:unset;cursor:pointer;display:block;font-size:14px;font-weight:{{ 600 if not n.read_at else 500 }}">{{ n.title }}</button>
+      {% if n.body %}<span class="b" style="display:block">{{ n.body }}</span>{% endif %}
+    </span>
+    <span class="tiny faint" style="white-space:nowrap">{{ ago(n.created_at) }}</span>
+  </form>
+  {% else %}
+  <div class="empty"><span class="ill">{{ icon('bell', 24) }}</span><strong>Nothing yet</strong><span>When something needs you, it shows up here and in the bell.</span></div>
+  {% endfor %}
+</section>
+{% endblock %}

@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_charts.html" import who %}
+{% block title %}{{ 'Board' if f.view == 'board' else 'Tasks' }} · ATIOS{% endblock %}
+{% macro qs(view) -%}?view={{ view }}{% for k in ['q','status','client','assignee','priority','due'] %}{% if f | attr(k) %}&{{ k }}={{ f | attr(k) | urlencode }}{% endif %}{% endfor %}{%- endmacro %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ 'My board' if ws == 'spec' else 'All tasks' }}</h1>
+    <p class="sub">{% if ws == 'spec' %}Everything assigned to you. Drag a card to move it along.{% elif ws == 'am' %}Work for your clients, plus anything assigned to you.{% else %}Every live task across clients.{% endif %}</p>
+  </div>
+  <div class="row">
+    <div class="seg" role="tablist" aria-label="View">
+      <a href="{{ qs('list') }}" class="{{ 'on' if f.view == 'list' }}" role="tab" aria-selected="{{ 'true' if f.view == 'list' else 'false' }}">{{ icon('list', 16) }} List</a>
+      <a href="{{ qs('board') }}" class="{{ 'on' if f.view == 'board' }}" role="tab" aria-selected="{{ 'true' if f.view == 'board' else 'false' }}">{{ icon('columns', 16) }} Board</a>
+    </div>
+    <a class="btn btn-sm" href="/tasks.csv?{{ export_q }}">{{ icon('download', 16) }} Export CSV</a>
+  </div>
+</div>
+
+<section class="card-flush" aria-label="Filters">
+  <form class="filters" method="get" action="/tasks" data-autosubmit role="search">
+    <input type="hidden" name="view" value="{{ f.view }}">
+    <label class="sr-only" for="fq">Search titles</label>
+    <input id="fq" type="search" name="q" value="{{ f.q }}" placeholder="Filter by title…">
+    {% if f.view == 'list' %}
+    <label class="sr-only" for="fs">Status</label>
+    <select id="fs" name="status"><option value="">Any status</option><option value="open"{{ ' selected' if f.status == 'open' }}>Open (not done)</option>
+      {% for v, l in statuses %}<option value="{{ v }}"{{ ' selected' if f.status == v }}>{{ l }}</option>{% endfor %}</select>
+    {% endif %}
+    {% if clients %}
+    <label class="sr-only" for="fc">Client</label>
+    <select id="fc" name="client"><option value="">All clients</option>{% for c in clients %}<option value="{{ c.id }}"{{ ' selected' if f.client == (c.id | string) }}>{{ c.name }}</option>{% endfor %}</select>
+    {% endif %}
+    {% if ws != 'spec' %}
+    <label class="sr-only" for="fa">Assignee</label>
+    <select id="fa" name="assignee"><option value="">Anyone</option><option value="none"{{ ' selected' if f.assignee == 'none' }}>Unassigned</option>{% for p in people %}<option value="{{ p.id }}"{{ ' selected' if f.assignee == (p.id | string) }}>{{ p.name }}</option>{% endfor %}</select>
+    {% endif %}
+    <label class="sr-only" for="fp">Priority</label>
+    <select id="fp" name="priority"><option value="">Any priority</option>{% for p in priorities %}<option value="{{ p }}"{{ ' selected' if f.priority == p }}>{{ p | capitalize }}</option>{% endfor %}</select>
+    <label class="sr-only" for="fd">Due</label>
+    <select id="fd" name="due"><option value="">Any due date</option>
+      {% for v, l in [('overdue','Overdue'),('today','Due today'),('week','Next 7 days'),('none','No due date')] %}<option value="{{ v }}"{{ ' selected' if f.due == v }}>{{ l }}</option>{% endfor %}</select>
+    <button class="btn btn-sm">{{ icon('filter', 14) }} Apply</button>
+    {% if f.active() %}<a class="chip-x" href="/tasks?view={{ f.view }}">{{ icon('x', 14) }} Clear</a>{% endif %}
+    <span class="small faint" style="margin-left:auto">{{ rows | length }} task{{ 's' if rows | length != 1 }}</span>
+  </form>
+
+  {% if f.view == 'list' %}
+  <div class="scroll-x">
+    <div class="grid-row grid-head list-grid"><span>Task</span><span>Client</span><span>Assignee</span><span>Status</span><span>Estimate</span><span>Due</span></div>
+    {% for t, r, c in rows %}{% set dt, urgent = due_text(t.due_date, today) %}
+    <a class="grid-row list-grid" href="/tasks/{{ t.id }}">
+      <span style="min-width:0"><span class="row-title ellipsis">{{ t.title }}</span><span class="row-sub">{{ ROLE_LABELS.get(t.role.value) }}{% if r.priority %} · {{ r.priority.value | capitalize }} priority{% endif %}{% if t.jira_key %} · {{ t.jira_key }}{% endif %}</span></span>
+      <span class="small ellipsis">{{ c.name if c else '—' }}</span>
+      <span>{% if t.assignee_id %}{{ who(t.assignee_id, names.get(t.assignee_id, '?')) }}{% else %}<span class="small faint">Unassigned</span>{% endif %}</span>
+      <span><span class="pill {{ t.status.value }}">{{ STATUS_LABELS[t.status] }}</span></span>
+      <span class="small num">{{ hours(t.estimated_hours) }}</span>
+      <span class="small{{ ' danger-text strong' if urgent and t.status.value != 'done' and t.due_date and t.due_date < today }}">{{ dt if t.due_date else '—' }}</span>
+    </a>
+    {% else %}
+    <div class="empty"><span class="ill">{{ icon('check-square', 24) }}</span><strong>No tasks match</strong><span>{% if f.active() %}Try clearing a filter.{% else %}Approved requests turn into tasks here.{% endif %}</span></div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+{% if f.view == 'board' %}
+<div class="board" data-allowed='{{ allowed | tojson }}' aria-label="Task board">
+  {% for st in columns %}
+  <section class="board-col" data-status="{{ st.value }}" aria-label="{{ STATUS_LABELS[st] }}">
+    <div class="board-col-head"><span class="dot {{ st.value }}"></span>{{ STATUS_LABELS[st] }}{% if st.value == 'done' %} <span class="tiny faint" style="font-weight:500">(14 days)</span>{% endif %}<span class="n">{{ columns[st] | length }}</span></div>
+    <div class="board-list stack" style="gap:8px">
+      {% for t, r, c in columns[st] %}{% set dt, urgent = due_text(t.due_date, today) %}
+      <a class="kcard" href="/tasks/{{ t.id }}" data-id="{{ t.id }}" data-status="{{ t.status.value }}"{% if t.id in movable %} draggable="true"{% endif %}>
+        <span class="row" style="gap:6px">{% if r.priority and r.priority.value in ('urgent','high') %}<span class="pill pill-sm {{ r.priority.value }}">{{ r.priority.value | capitalize }}</span>{% endif %}<span class="tiny faint ellipsis">{{ c.name if c else '' }}</span></span>
+        <span class="t">{{ t.title }}</span>
+        <span class="m">
+          {% if t.assignee_id %}{{ who(t.assignee_id, names.get(t.assignee_id, '?')) }}{% else %}<span class="faint">Unassigned</span>{% endif %}
+          <span class="{{ 'late' if t.due_date and t.due_date < today and t.status.value != 'done' }}">{% if t.due_date %}{{ icon('calendar', 12) }} {{ t.due_date.strftime('%d %b') }}{% endif %}{% if t.jira_key %} · {{ t.jira_key }}{% endif %}</span>
+        </span>
+      </a>
+      {% endfor %}
+    </div>
+    <div class="board-empty"{% if columns[st] %} hidden{% endif %}>{{ 'Nothing waiting' if st.value == 'blocked' else 'Drop here' if st.value != 'ready' else 'Nothing ready' }}</div>
+  </section>
+  {% endfor %}
+</div>
+<p class="small faint">Waiting cards start automatically when earlier steps finish. Jira-linked tasks move in Jira. {% if ws == 'ops' %}Ops view is read-only.{% endif %}</p>
+{% endif %}
+{% endblock %}

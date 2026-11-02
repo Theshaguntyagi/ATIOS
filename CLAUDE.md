@@ -21,8 +21,18 @@ Later: Jinja + HTMX UI, SQLAdmin for setup data, Slack Bolt, S3, LLM via Bifrost
 - LLM decomposition worker: `uv run python -m app.decompose`
 - Demo data (no credentials needed): `uv run python -m scripts.seed_demo --reset`, then open
   `/login` and pick a person (AM, specialist, ops lead, admin each get their own workspace)
-- UI: `app/static/atios.css` design system + `app/ui.py` (workspace per role, nav, helpers).
-  Each page template imports `icon` from `_icons.html` itself.
+- UI: `app/static/atios.css` design system (light/dark tokens) + `app/static/atios.js`
+  (Ctrl+K search, toasts, bell, board drag-drop; no JS framework) + `app/ui.py` (workspace
+  per role, nav, helpers). Each page template imports `icon` from `_icons.html` itself;
+  charts are inline SVG macros in `_charts.html`.
+- `app/web_pages.py` search, notifications, manual intake, tasks list/board/CSV, task edits,
+  calendar, clients, team, time reports. Visibility: `task_scope` / `client_scope` (specialist
+  = own work, AM = own clients + own tasks, ops/admin = all; ops read-only). Keep search,
+  lists and CSV exports on those helpers.
+- `app/notifications.py` in-app bell; outbox events that alert a person also write a row
+  (`outbox.enqueue` → `notifications.from_event`). `app/task_edits.py` details/assignee edits
+  (never status) + @mentions. `app/reports.py` hours from time entries + Jira worklogs.
+- POST handlers call `web.flash(request, text)` for the toast on the next page.
 
 ## Layout
 - `app/state_machine.py` task lifecycle (only status writer) · `app/contracts.py` frozen payload

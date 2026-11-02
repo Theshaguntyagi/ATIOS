@@ -31,11 +31,15 @@ def nav_links(html: str) -> list[str]:
 
 
 @pytest.mark.parametrize("handle, ws, home_marker, nav", [
-    ("dee", "ws-spec", "Ready to start", ["/", "/done"]),
-    ("am", "ws-am", "Drafts to review", ["/", "/inflight", "/queue", "/ops/ai", "/ops"]),
+    ("dee", "ws-spec", "Ready to start", ["/", "/tasks?view=board", "/calendar", "/done", "/team"]),
+    ("am", "ws-am", "Drafts to review",
+     ["/", "/inflight", "/tasks", "/queue", "/calendar", "/clients", "/team", "/reports", "/ops",
+      "/ops/ai"]),
     ("ad", "ws-admin", "Drafts to review",
-     ["/", "/inflight", "/queue", "/ops/ai", "/ops", "/settings", "/admin/"]),
-    ("omar", "ws-ops", "Team load", ["/", "/ops/ai"]),
+     ["/", "/inflight", "/tasks", "/queue", "/calendar", "/clients", "/team", "/reports", "/ops",
+      "/ops/ai", "/settings", "/admin/"]),
+    ("omar", "ws-ops", "Team load",
+     ["/", "/tasks", "/calendar", "/clients", "/team", "/reports", "/ops/ai"]),
 ])
 def test_each_role_lands_in_its_own_workspace(factory, w, ops, handle, ws, home_marker, nav):  # noqa: F811
     page = as_(handle).get("/").text

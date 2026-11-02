@@ -10,13 +10,13 @@ Sign in at http://localhost:8100/login.
 
 import json
 import sys
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import ClassVar
 
 from sqlalchemy import select
 
-from app import decompose
+from app import decompose, notifications, task_edits
 from app.contracts import DispatchPayload
 from app.db import SessionLocal
 from app.enums import AccessLevel, RequestStatus, Role, Source
@@ -237,6 +237,67 @@ def main() -> None:
         inbound(Source.GMAIL, "demo-msg-9", "someone@unknown-co.example",
                 "Can you quote for SEO?", "Please send a quote for SEO work.", None)
 
+        # 6b. Finished work from the last two months: fills reports, charts and client pages
+        history = [
+            (north, "September social pack", [("Write 6 social captions", "copywriter", "cy"),
+                                              ("Design 6 social posts", "designer", "dee"),
+                                              ("Schedule posts", "developer", "dev")]),
+            (acme, "Festive email series", [("Email copy x3", "copywriter", "cy"),
+                                            ("Email templates", "designer", "ravi"),
+                                            ("Build and test emails", "developer", "dev"),
+                                            ("Inbox rendering QA", "qa", "quinn")]),
+            (blue, "Summer destinations microsite", [("Destination copy", "copywriter", "cy"),
+                                                     ("Microsite design", "designer", "dee"),
+                                                     ("Build microsite", "developer", "dev")]),
+        ]
+        now = datetime.now(UTC)
+        for n, (client, subject, steps) in enumerate(history):
+            r = inbound(Source.GMAIL, f"demo-old-{n}", f"team@{client.name.split()[0].lower()}"
+                        ".example", subject, f"{subject}: brief attached.", client.id)
+            t = plan(s, r, subject + ".", "medium", [
+                {"temp_id": f"s{i}", "title": title, "role": role, "estimated_hours": 4 + i,
+                 "depends_on": [f"s{i - 1}"] if i else []}
+                for i, (title, role, _) in enumerate(steps)])
+            for i, (_, _, who) in enumerate(steps):
+                s.get(Task, t[f"s{i}"]).assignee_id = ids[who]
+            dispatch_request(s, r)
+            for i, (_, _, who) in enumerate(steps):
+                move(s, t[f"s{i}"], S.IN_PROGRESS, S.DONE)
+                for week in range(1, 9):  # spread hours over the past eight weeks
+                    if (week + i + n) % 3 == 0:
+                        continue
+                    s.add(TimeEntry(task_id=t[f"s{i}"], member_id=ids[who],
+                                    hours=Decimal(str(1 + (week * 7 + i * 3 + n) % 5)),
+                                    note="", created_at=now - timedelta(weeks=week, days=i)))
+            s.flush()
+            for i in range(len(steps)):
+                s.get(Task, t[f"s{i}"]).updated_at = now - timedelta(days=3 + 4 * i + n)
+        # this week's hours on live work
+        for days, task_title, who, h in ((0, "Design 3 social creatives", "ravi", "2.5"),
+                                         (1, "Set up campaign tracking", "dev", "1"),
+                                         (2, "Product page copy: winter range", "cy", "2"),
+                                         (1, "QA winter product pages", "quinn", "1.5")):
+            task = s.scalar(select(Task).where(Task.title == task_title))
+            s.add(TimeEntry(task_id=task.id, member_id=ids[who], hours=Decimal(h),
+                            created_at=now - timedelta(days=days)))
+
+        # more due dates across the month, so the calendar has a rhythm
+        for title, days in (("Newsletter design", 6), ("Social captions for Q4 creatives", 9),
+                            ("Rewrite meta descriptions for 12 pages", 2)):
+            s.scalar(select(Task).where(Task.title == title)).due_date = today + timedelta(
+                days=days)
+
+        # conversation with @mentions (creates notifications like the real UI does)
+        news = s.scalar(select(Task).where(Task.title == "Draft October newsletter"))
+        north_client = s.get(Client, north.id)
+        for who, body in (("amy", "Priya wants the recipe section first this month. "
+                                  "@Cy can you lead with it?"),
+                          ("cy", "On it. @Dee I'll hand over the copy by Wednesday so you "
+                                 "have two days for the layout.")):
+            author = s.get(TeamMember, ids[who])
+            s.add(TaskComment(task_id=news.id, author_id=author.id, body=body))
+            task_edits.on_comment(s, news, north_client, author, body)
+
         for i in range(6):
             s.add(LlmCall(purpose="decompose", model="demo-model", prompt_tokens=2300 + 50 * i,
                           completion_tokens=480 + 20 * i, latency_ms=7800 + 300 * i, ok=i != 5))
@@ -258,6 +319,9 @@ def main() -> None:
                 s.delete(task)
             req.status, req.summary, req.priority, req.llm_draft = (
                 RequestStatus.RECEIVED, None, None, None)
+        # what the UI does on approve/reject: drafts already dealt with leave the bell
+        for req in s.scalars(select(Request).where(Request.status != RequestStatus.DRAFTED)):
+            notifications.resolve(s, f"/requests/{req.id}")
 
     print("Seeded. Open http://localhost:8100/login and pick someone:")
     for handle, name, _, level, _ in TEAM:

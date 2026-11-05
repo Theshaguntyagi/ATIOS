@@ -20,7 +20,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.enums import (
     AccessLevel,
@@ -57,6 +57,12 @@ class Client(Base):
     playbook: Mapped[dict[str, Any]] = mapped_column(server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+    # Read by the admin panel (names instead of ids, pickers in forms).
+    account_manager: Mapped["TeamMember | None"] = relationship()
+
+    def __str__(self) -> str:
+        return self.name
+
 
 class ClientContact(Base):
     """Sender identities used to match an inbound message to a client."""
@@ -69,6 +75,8 @@ class ClientContact(Base):
     channel: Mapped[Source] = mapped_column(_pg_enum(Source, "source"))
     # Lowercased exact email ("jo@acme.com"), whole domain ("@acme.com"), or phone.
     identity: Mapped[str] = mapped_column(String(320))
+
+    client: Mapped[Client] = relationship()
 
 
 class Mailbox(Base):
@@ -89,6 +97,8 @@ class Mailbox(Base):
     last_ingested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
 
+    client: Mapped[Client | None] = relationship()
+
 
 class TeamMember(Base):
     __tablename__ = "team_members"
@@ -103,6 +113,9 @@ class TeamMember(Base):
     slack_user_id: Mapped[str | None] = mapped_column(String(32))
     weekly_capacity_hours: Mapped[Decimal] = mapped_column(Numeric(5, 1), server_default="40")
     is_active: Mapped[bool] = mapped_column(Boolean, server_default="true")
+
+    def __str__(self) -> str:
+        return self.name
 
 
 class Request(Base):
@@ -125,6 +138,11 @@ class Request(Base):
     llm_draft: Mapped[dict[str, Any] | None] = mapped_column()
     failure_reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    client: Mapped[Client | None] = relationship(viewonly=True)
+
+    def __str__(self) -> str:
+        return f"#{self.id} {self.summary or ''}".strip()
 
 
 class Task(Base):
@@ -161,6 +179,7 @@ class Task(Base):
     )
     # Count of parents not yet Done. Changed only by app.state_machine.
     remaining_parents: Mapped[int] = mapped_column(Integer, server_default="0")
+    assignee: Mapped["TeamMember | None"] = relationship(viewonly=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

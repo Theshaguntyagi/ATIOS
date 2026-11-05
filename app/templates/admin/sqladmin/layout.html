@@ -1,0 +1,32 @@
+{% extends "sqladmin_original/layout.html" %}
+{# ATIOS frame around SQLAdmin: a way back to the workspace and the admin (slate) accent. #}
+{% block head_tail %}
+<style>
+  :root { --tblr-primary: #344054; --tblr-primary-rgb: 52, 64, 84; }
+  .navbar-vertical { background: #1d2939 !important; }
+  .atios-bar { display: flex; align-items: center; gap: 12px; padding: 10px 24px;
+    background: #fff; border-bottom: 1px solid #e4e7ec; font-size: 14px; flex-wrap: wrap; }
+  .atios-bar a.back { display: inline-flex; align-items: center; gap: 6px; font-weight: 600;
+    color: #344054; text-decoration: none; padding: 6px 12px; border: 1px solid #d0d5dd;
+    border-radius: 8px; background: #fff; }
+  .atios-bar a.back:hover { background: #f2f4f7; }
+  .atios-bar .note { color: #667085; }
+  .atios-bar .grow { flex: 1; }
+  .atios-bar a.plain { color: #475467; text-decoration: none; }
+  .atios-bar a.plain:hover { color: #101828; }
+  .page-wrapper .page-header { margin: 16px 0 0; min-height: 0; }
+  .page-wrapper .page-header .page-title:empty { display: none; }
+  .page-body { margin-top: 12px; }
+  .form-text, small.text-muted { color: #667085 !important; }
+  @media (max-width: 720px) { .atios-bar .note { display: none; } }
+</style>
+{% endblock %}
+{% block topbar %}
+<div class="atios-bar">
+  <a class="back" href="/"><i class="fa fa-arrow-left"></i> Back to ATIOS</a>
+  <span class="note">Setup data: clients, contacts, mailboxes and the team. Requests and tasks are read-only here.</span>
+  <span class="grow"></span>
+  <a class="plain" href="/settings">Integrations</a>
+</div>
+{{ super() }}
+{% endblock %}

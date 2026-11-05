@@ -136,12 +136,14 @@ def test_deactivated_member_loses_session(factory, people):
 
 def test_admin_requires_admin_level(factory, people):
     anon = make_client()
-    assert anon.get("/admin/").status_code == 302
+    r = anon.get("/admin/")
+    assert r.status_code == 302 and r.headers["location"] == "/login"
+    assert anon.get("/admin/login").headers["location"] == "/login"  # not SQLAdmin's own form
 
     member = make_client()
     login(member, f"dee@{DOMAIN}")
     r = member.get("/admin/")
-    assert r.status_code == 302 and r.headers["location"].endswith("/auth/login")
+    assert r.status_code == 302 and r.headers["location"] == "/"
 
     admin = make_client()
     login(admin, f"admin@{DOMAIN}")

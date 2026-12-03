@@ -57,6 +57,17 @@ from app.storage import Storage
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 TEMPLATES.env.globals.update(ui.template_globals())
+
+
+def _asset_version(name: str) -> str:
+    """Content hash for cache busting: browsers fetch atios.css/js again whenever they change."""
+    import hashlib
+
+    path = Path(__file__).parent / "static" / name
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:10] if path.exists() else "0"
+
+
+TEMPLATES.env.globals["asset_v"] = {n: _asset_version(n) for n in ("atios.css", "atios.js")}
 BLANK_ROWS = 3
 S = TaskStatus
 OPEN = (S.BLOCKED, S.READY, S.IN_PROGRESS, S.IN_REVIEW)

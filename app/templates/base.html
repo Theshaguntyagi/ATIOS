@@ -13,8 +13,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/atios.css">
-<script src="/static/atios.js" defer></script>
+<link rel="stylesheet" href="/static/atios.css?v={{ asset_v['atios.css'] }}">
+<script src="/static/atios.js?v={{ asset_v['atios.js'] }}" defer></script>
 </head>
 <body class="ws-{{ ws or 'am' }}">
 {% if me %}

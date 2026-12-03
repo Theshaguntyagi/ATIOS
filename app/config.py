@@ -8,6 +8,10 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://atios:atios@localhost:5433/atios"
     test_database_url: str = "postgresql+psycopg://atios:atios@localhost:5433/atios_test"
+    # Per process. 2 web workers x (15 + 15) = 60, leaving room under max_connections=100
+    # for the outbox, Gmail and decomposition workers (2 connections each).
+    db_pool_size: int = 15
+    db_max_overflow: int = 15
     redis_url: str = "redis://localhost:6379/0"
 
     # "dev" or "prod". In prod, SECRET_KEY is required and dev login is impossible.

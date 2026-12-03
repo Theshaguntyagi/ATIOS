@@ -22,6 +22,7 @@
     </div>
     {% endfor %}
   </div>
+  {% if capped %}<p class="small faint" style="padding:12px 16px;margin:0">Showing the newest {{ rows | length }}. Use <a href="/tasks">All tasks</a> to filter by client or person.</p>{% endif %}
   {% else %}
   <div class="empty">Nothing in flight. Approved plans show up here until every task is done.</div>
   {% endif %}

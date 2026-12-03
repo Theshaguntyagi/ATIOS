@@ -77,6 +77,13 @@ def test_inbox_tabs_and_inflight(factory, w):  # noqa: F811
     assert "Banner" in am.get("/?tab=dispatched").text
     page = am.get("/inflight").text
     assert "0 of 2 done" in page and f'/requests/{w["req"]}' in page
+    with factory.begin() as s:  # finishing every task takes it off /inflight (SQL EXISTS)
+        transition_status(s, w["t1"], S.DONE)
+        transition_status(s, w["t2"], S.IN_PROGRESS)
+        transition_status(s, w["t2"], S.DONE)
+    assert f'/requests/{w["req"]}' not in am.get("/inflight").text
+    home = am.get("/?tab=dispatched").text  # tab counts come from a GROUP BY now
+    assert "Banner" in home
 
 
 def test_done_this_week(factory, w):  # noqa: F811

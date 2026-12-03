@@ -31,7 +31,7 @@
   <div class="card-head"><h2 id="e-h">Entries</h2><span class="small faint">{{ rows | length }}</span></div>
   <div class="scroll-x">
     <div class="grid-row grid-head report-grid"><span>Date</span><span>Person</span><span>Client</span><span>Task</span><span>Hours</span></div>
-    {% for r in rows | reverse %}
+    {% for r in (rows | reverse | list)[:300] %}
     <a class="grid-row report-grid" href="/tasks/{{ r.task_id }}">
       <span class="small num">{{ r.day.strftime('%a %d %b') }}</span>
       <span class="small ellipsis">{{ names.get(r.member_id, '—') }}</span>
@@ -41,6 +41,7 @@
     </a>
     {% endfor %}
   </div>
+  {% if rows | length > 300 %}<p class="small faint" style="padding:12px 16px;margin:0">Showing the newest 300 of {{ rows | length }} entries. The totals above include all of them; <a href="/reports.csv?{{ export_q }}">download the CSV</a> for the full list.</p>{% endif %}
 </section>
 {% endif %}
 {% endblock %}

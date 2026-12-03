@@ -223,6 +223,9 @@ class InboxRow:
     awaiting_media: bool = False
 
 
+FLIGHT_LIMIT = 200  # newest in-flight requests shown on /inflight
+
+
 @dataclass
 class FlightRow:
     req: WorkRequest
@@ -312,10 +315,23 @@ def build_router(
         groups = {"needs": (RequestStatus.DRAFTED, RequestStatus.FAILED, RequestStatus.RECEIVED),
                   "dispatched": (RequestStatus.DISPATCHED,), "rejected": (RequestStatus.REJECTED,)}
         with factory() as s:
+            # Aggregate in SQL: an agency's request history grows without bound, and each row
+            # carries the whole email body in raw_payload.
+            per_status = {st: (n, unmatched, oldest) for st, n, unmatched, oldest in s.execute(
+                scoped(select(WorkRequest.status, func.count(),
+                              func.count().filter(WorkRequest.client_id.is_(None)),
+                              func.min(WorkRequest.created_at))
+                       .select_from(WorkRequest)
+                       .outerjoin(Client, WorkRequest.client_id == Client.id), m)
+                .group_by(WorkRequest.status)).all()}
+
+            def n_of(st: RequestStatus) -> int:
+                return per_status.get(st, (0, 0, None))[0]
+
+            counts = {k: sum(n_of(st) for st in v) for k, v in groups.items()}
             base = select(WorkRequest, Client).outerjoin(Client, WorkRequest.client_id == Client.id)
-            all_rows = list(s.execute(scoped(base, m).order_by(WorkRequest.id.desc())).all())
-            counts = {k: sum(r.status in v for r, _ in all_rows) for k, v in groups.items()}
-            picked = [(r, c) for r, c in all_rows if r.status in groups[tab]][:200]
+            picked = list(s.execute(scoped(base, m).where(WorkRequest.status.in_(groups[tab]))
+                                    .order_by(WorkRequest.id.desc()).limit(200)).all())
             ids = [r.id for r, _ in picked]
             agg = {rid: (n, h, d) for rid, n, h, d in s.execute(
                 select(Task.request_id, func.count(), func.sum(Task.estimated_hours),
@@ -331,22 +347,21 @@ def build_router(
                 n, h, d = agg.get(r.id, (0, None, 0))
                 rows.append(InboxRow(r, c, request_title(r), sub, n, h, d,
                                      bool(raw.get("awaiting_media"))))
-            open_q = (select(Task.id, Task.due_date).join(WorkRequest, Task.request_id ==
-                                                          WorkRequest.id)
+            today = datetime.now(UTC).date()
+            open_q = (select(func.count(), func.count().filter(Task.due_date < today))
+                      .select_from(Task)
+                      .join(WorkRequest, Task.request_id == WorkRequest.id)
                       .outerjoin(Client, WorkRequest.client_id == Client.id)
                       .where(Task.status.in_(OPEN)))
-            open_tasks = list(s.execute(scoped(open_q, m)).all())
-            today = datetime.now(UTC).date()
-            drafts = [r for r, _ in all_rows if r.status == RequestStatus.DRAFTED]
+            in_flight, past_due = s.execute(scoped(open_q, m)).one()
             stats = {
-                "drafted": len(drafts),
-                "oldest_draft": min((r.created_at for r in drafts), default=None),
-                "failed": sum(r.status == RequestStatus.FAILED for r, _ in all_rows),
-                "received": sum(r.status == RequestStatus.RECEIVED for r, _ in all_rows),
-                "unmatched": sum(r.status == RequestStatus.RECEIVED and c is None
-                                 for r, c in all_rows),
-                "in_flight": len(open_tasks),
-                "past_due": sum(1 for _, due in open_tasks if due and due < today),
+                "drafted": n_of(RequestStatus.DRAFTED),
+                "oldest_draft": per_status.get(RequestStatus.DRAFTED, (0, 0, None))[2],
+                "failed": n_of(RequestStatus.FAILED),
+                "received": n_of(RequestStatus.RECEIVED),
+                "unmatched": per_status.get(RequestStatus.RECEIVED, (0, 0, None))[1],
+                "in_flight": in_flight,
+                "past_due": past_due,
             }
         return render(request, "inbox.html", {"me": m, "rows": rows, "tab": tab, "counts": counts,
                                               "greeting": ui.greeting(),
@@ -357,9 +372,11 @@ def build_router(
         if m.access_level not in (AccessLevel.AM, AccessLevel.ADMIN):
             raise HTTPException(403, "for assistant managers")
         with factory() as s:
+            unfinished = select(Task.id).where(Task.request_id == WorkRequest.id,
+                                               Task.status != S.DONE).exists()
             q = (select(WorkRequest, Client).outerjoin(Client, WorkRequest.client_id == Client.id)
-                 .where(WorkRequest.status == RequestStatus.DISPATCHED)
-                 .order_by(WorkRequest.id.desc()))
+                 .where(WorkRequest.status == RequestStatus.DISPATCHED, unfinished)
+                 .order_by(WorkRequest.id.desc()).limit(FLIGHT_LIMIT))
             reqs = list(s.execute(scoped(q, m)).all())
             tasks_by: dict[int, list[Task]] = {}
             if reqs:
@@ -378,7 +395,8 @@ def build_router(
                 r, c, request_title(r), len(ts), done, round(100 * done / len(ts)),
                 sum(1 for t in ts if t.status != S.DONE and t.due_date and t.due_date < today),
                 [t for t in ts if t.status in (S.READY, S.IN_PROGRESS, S.IN_REVIEW)]))
-        return render(request, "inflight.html", {"me": m, "rows": rows, "names": names})
+        return render(request, "inflight.html", {"me": m, "rows": rows, "names": names,
+                                                 "capped": len(reqs) == FLIGHT_LIMIT})
 
     # ------------------------------------------------------------ specialist queue
 

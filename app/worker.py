@@ -108,6 +108,9 @@ def render(session: Session, event: OutboxEvent, settings: Settings) -> Message:
                     {"type": "button", "action_id": "approve_draft", "style": "primary",
                      "text": {"type": "plain_text", "text": "Approve & dispatch"},
                      "value": str(req.id)},
+                    {"type": "button", "action_id": "edit_draft",
+                     "text": {"type": "plain_text", "text": "Edit in Slack"},
+                     "value": str(req.id)},
                     {"type": "button", "action_id": "open_draft", "url":
                      f"{settings.base_url}/requests/{req.id}",
                      "text": {"type": "plain_text", "text": "Review first"}},

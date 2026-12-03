@@ -29,7 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
-from app import fireflies, jira, otter, whatsapp
+from app import fireflies, jira, otter, slack_modal, whatsapp
 from app.audit import member_actor
 from app.config import Settings
 from app.models import Client, TeamMember, WebhookDelivery
@@ -274,6 +274,24 @@ def build_router(
             if payload.get("response_url"):
                 respond(payload["response_url"], {"response_type": "ephemeral", "text": text})
             return JSONResponse({})
+        if payload.get("type") == "view_submission" and \
+                (payload.get("view") or {}).get("callback_id") == slack_modal.CALLBACK_ID:
+            with factory() as s:
+                result = slack_modal.apply_submission(
+                    s, (payload.get("user") or {}).get("id", ""), payload["view"])
+                if result.get("response_action") == "clear":
+                    s.commit()
+                else:
+                    s.rollback()
+            return JSONResponse(result)
+        edit = next((a for a in payload.get("actions", [])
+                     if a.get("action_id") == "edit_draft"), None)
+        if edit is not None:
+            text = _open_edit_modal(factory, settings, payload, int(edit.get("value", "0")))
+            if text and payload.get("response_url"):
+                respond(payload["response_url"], {"replace_original": False,
+                                                  "response_type": "ephemeral", "text": text})
+            return JSONResponse({})
         action = next((a for a in payload.get("actions", [])
                        if a.get("action_id") == "approve_draft"), None)
         if action is None:
@@ -318,6 +336,31 @@ def _ingest_slack_message(factory: sessionmaker[Session], payload: dict[str, Any
     return f"Sent to ATIOS as request #{rid}."
 
 
+def slack_views_open(settings: Settings, trigger_id: str, view: dict[str, Any]) -> None:
+    """Open a modal (Slack views.open). Swapped out in tests."""
+    from slack_sdk import WebClient
+
+    WebClient(token=settings.slack_bot_token).views_open(trigger_id=trigger_id, view=view)
+
+
+def _open_edit_modal(factory: sessionmaker[Session], settings: Settings,
+                     payload: dict[str, Any], rid: int) -> str | None:
+    """"Edit in Slack" button: open the draft editor. Returns an error text, or None."""
+    trigger = payload.get("trigger_id") or ""
+    if not trigger:
+        return "Slack didn't send a trigger id; please try again."
+    if not settings.slack_bot_token:
+        return "Editing in Slack needs SLACK_BOT_TOKEN; edit the draft in ATIOS instead."
+    with factory() as s:
+        member, reason = slack_modal.check_access(
+            s, (payload.get("user") or {}).get("id", ""), rid)
+        if member is None:
+            return reason
+        view = slack_modal.build_view(s, rid, settings.base_url)
+    slack_views_open(settings, trigger, view)  # trigger ids expire after 3 s: open right away
+    return None
+
+
 def _approve_from_slack(factory: sessionmaker[Session], slack_user_id: str, rid: int) -> str:
     from app.web import can_manage_request  # same permission rule as the web route
 
@@ -336,4 +379,7 @@ def _approve_from_slack(factory: sessionmaker[Session], slack_user_id: str, rid:
             tasks = dispatch_request(s, rid, actor=member_actor(member.id))
         except InvalidRequestState:
             return f"Request #{rid} is already {req.status.value}; nothing to approve."
+        from app import notifications
+
+        notifications.resolve(s, f"/requests/{rid}")  # same as the web Approve
         return f"Approved request #{rid}: {len(tasks)} tasks dispatched."

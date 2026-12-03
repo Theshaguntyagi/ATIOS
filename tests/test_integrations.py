@@ -25,6 +25,7 @@ from app.models import (
     OutboxEvent,
     Request,
     Task,
+    TaskEdge,
     TeamMember,
 )
 from app.notify import FakeNotifier
@@ -591,6 +592,121 @@ def test_slack_approve_refused_for_non_am_and_bad_signature(factory, jw, drafted
     assert slack_post(c, action, ts=str(int(time.time()) - 600)).status_code == 401
     with factory() as s:
         assert s.get(Request, drafted).status == RequestStatus.DRAFTED
+
+
+@pytest.fixture
+def chain(factory, jw):
+    """Drafted request with a -> b -> c."""
+    with factory.begin() as s:
+        req = Request(client_id=jw["client"], source=Source.GMAIL, external_id="m3",
+                      summary="Landing page", priority=Priority.HIGH)
+        s.add(req)
+        s.flush()
+        create_draft(s, DispatchPayload.model_validate({
+            "request_id": req.id, "summary": "Landing page", "priority": "high", "tasks": [
+                {"temp_id": "a", "title": "Copy", "role": "copywriter", "estimated_hours": 2},
+                {"temp_id": "b", "title": "Design", "role": "designer", "depends_on": ["a"]},
+                {"temp_id": "c", "title": "Build", "role": "developer", "depends_on": ["b"]}]}))
+        return req.id
+
+
+def open_modal(c, rid, user, monkeypatch):
+    opened, replies = [], []
+    monkeypatch.setattr(webhooks, "slack_views_open",
+                        lambda settings, trigger, view: opened.append((trigger, view)))
+    monkeypatch.setattr(webhooks, "_post_to_slack_response_url",
+                        lambda url, body: replies.append(body["text"]))
+    slack_post(c, {"type": "block_actions", "user": {"id": user}, "trigger_id": "T1",
+                   "response_url": "https://hooks.slack.com/x",
+                   "actions": [{"action_id": "edit_draft", "value": str(rid)}]})
+    return opened, replies
+
+
+def submission(view, user="U_AM", **changes):
+    """Slack view_submission built from the modal's initial values plus `changes`
+    (block_id -> element value dict)."""
+    values = {}
+    for b in view["blocks"]:
+        if b.get("type") != "input":
+            continue
+        el, v = b["element"], {}
+        if el["type"] == "plain_text_input":
+            v = {"value": el.get("initial_value")}
+        elif el["type"] == "static_select":
+            v = {"selected_option": el.get("initial_option")}
+        elif el["type"] == "number_input":
+            v = {"value": el.get("initial_value")}
+        elif el["type"] == "users_select":
+            v = {"selected_user": el.get("initial_user")}
+        elif el["type"] == "checkboxes":
+            v = {"selected_options": []}
+        values[b["block_id"]] = {"v": v}
+    for block, v in changes.items():
+        values[block] = {"v": v}
+    return {"type": "view_submission", "user": {"id": user},
+            "view": {**view, "state": {"values": values}}}
+
+
+def graph(factory, rid):
+    with factory() as s:
+        tasks = {t.id: t for t in s.scalars(select(Task).where(Task.request_id == rid))}
+        edges = s.scalars(select(TaskEdge).where(TaskEdge.child_id.in_(list(tasks)))).all()
+        return ({t.temp_id: t for t in tasks.values()},
+                sorted((tasks[e.parent_id].temp_id, tasks[e.child_id].temp_id) for e in edges))
+
+
+def test_slack_edit_button_opens_modal_for_am_only(factory, jw, chain, monkeypatch):
+    c = app_client(slack_bot_token="xoxb-test")
+    opened, replies = open_modal(c, chain, "U_DEV", monkeypatch)
+    assert opened == [] and "Only the client's assistant manager" in replies[0]
+    opened, replies = open_modal(c, chain, "U_AM", monkeypatch)
+    trigger, view = opened[0]
+    assert trigger == "T1" and replies == []
+    assert view["callback_id"] == "atios_edit_draft"
+    titles = [b["element"]["initial_value"] for b in view["blocks"]
+              if b.get("block_id", "").endswith("_title")]
+    assert titles == ["Copy", "Design", "Build"]
+
+
+def test_slack_modal_saves_edits_rewires_removed_task_and_approves(factory, jw, chain,
+                                                                     monkeypatch):
+    c = app_client(slack_bot_token="xoxb-test")
+    (_, view), = open_modal(c, chain, "U_AM", monkeypatch)[0]
+    body = submission(view, **{
+        "0_title": {"value": "Homepage copy"},
+        "2_role": {"selected_option": {"value": "qa"}},
+        "2_hours": {"value": "3.5"},
+        "2_assignee": {"selected_user": "U_DEV"},
+        "1_remove": {"selected_options": [{"value": "remove"}]},
+        "approve": {"selected_options": [{"value": "approve"}]},
+    })
+    r = slack_post(c, body)
+    assert r.json() == {"response_action": "clear"}, r.text
+    tasks, edges = graph(factory, chain)
+    assert sorted(tasks) == ["a", "c"] and edges == [("a", "c")]  # c now waits for a
+    assert tasks["a"].title == "Homepage copy"
+    assert (tasks["c"].role, tasks["c"].estimated_hours) == (Role.QA, 3.5)
+    assert tasks["c"].assignee_id == jw["dev_member"]
+    with factory() as s:
+        assert s.get(Request, chain).status == RequestStatus.DISPATCHED
+        actor = s.scalar(select(AuditEvent.actor).where(AuditEvent.action == "draft_edited",
+                                                        AuditEvent.entity_id == chain))
+    assert actor == member_actor(jw["am"])
+
+
+def test_slack_modal_reports_field_errors_and_leaves_draft_alone(factory, jw, chain,
+                                                                  monkeypatch):
+    c = app_client(slack_bot_token="xoxb-test")
+    (_, view), = open_modal(c, chain, "U_AM", monkeypatch)[0]
+    r = slack_post(c, submission(view, **{"0_title": {"value": " "},
+                                         "1_assignee": {"selected_user": "U_STRANGER"}}))
+    errors = r.json()["errors"]
+    assert set(errors) == {"0_title", "1_assignee"}
+    r = slack_post(c, submission(view, user="U_DEV"))
+    assert "Only the client's assistant manager" in r.json()["errors"]["0_title"]
+    tasks, edges = graph(factory, chain)
+    assert sorted(tasks) == ["a", "b", "c"] and edges == [("a", "b"), ("b", "c")]
+    assert tasks["a"].title == "Copy"
 
 
 def test_draft_message_has_approve_button_when_interactivity_configured(factory, jw, drafted):

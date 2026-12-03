@@ -39,6 +39,26 @@ def engine() -> Iterator[Engine]:
     eng.dispose()
 
 
+@pytest.fixture(autouse=True)
+def _dispose_app_engines(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Every create_app() makes its own engine; close them after each test so idle pooled
+    connections don't pile up past Postgres' max_connections over the whole suite."""
+    import app.main as main
+
+    made: list[Engine] = []
+    real = main.make_engine
+
+    def tracking(url: str | None = None) -> Engine:
+        eng = real(url)
+        made.append(eng)
+        return eng
+
+    monkeypatch.setattr(main, "make_engine", tracking)
+    yield
+    for eng in made:
+        eng.dispose()
+
+
 @pytest.fixture
 def factory(engine: Engine) -> Iterator[sessionmaker[Session]]:
     yield sessionmaker(bind=engine, expire_on_commit=False)

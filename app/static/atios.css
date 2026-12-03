@@ -463,4 +463,139 @@ details > summary::-webkit-details-marker { display: none; }
 .ws-key { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 @media (max-width: 720px) { .signin-hero, .signin-panel { padding: 32px 20px; } .ws-grid { grid-template-columns: 1fr; } }
 
+/* ================================================================== glass layer
+   Glassmorphism on top of the tokens above: a soft colour mesh behind the app (tinted by the
+   workspace accent) and frosted, translucent surfaces. Everything here only overrides; delete
+   this block to return to the flat look. Opaque fallbacks apply where backdrop-filter is
+   unsupported, and text contrast stays on the same ink tokens. */
+:root {
+  --glass: rgba(255, 255, 255, 0.52);
+  --glass-strong: rgba(255, 255, 255, 0.82);
+  --glass-soft: rgba(255, 255, 255, 0.42);
+  --glass-edge: rgba(255, 255, 255, 0.75);
+  --glass-line: rgba(16, 24, 40, 0.08);
+  --glass-hi: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --glass-blur: blur(18px) saturate(1.5);
+  --surface-solid: #FFFFFF;
+  --mesh-1: rgba(29, 78, 216, 0.40); --mesh-2: rgba(14, 165, 200, 0.32); --mesh-3: rgba(124, 58, 237, 0.26); --mesh-4: rgba(236, 72, 153, 0.14);
+  --bg: #E9EDF7;
+  --surface: var(--glass);
+  --subtle: rgba(255, 255, 255, 0.38);
+  --line: rgba(16, 24, 40, 0.09);
+  --line-soft: rgba(16, 24, 40, 0.05);
+  --field: rgba(16, 24, 40, 0.16);
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 24px -12px rgba(16, 24, 40, 0.12);
+  --shadow: 0 2px 6px rgba(16, 24, 40, 0.06), 0 14px 32px -14px rgba(16, 24, 40, 0.18);
+  --top: rgba(255, 255, 255, 0.5);
+  --radius: 16px;
+}
+html[data-theme="dark"] {
+  --glass: rgba(30, 38, 58, 0.42);
+  --glass-strong: rgba(22, 29, 44, 0.82);
+  --glass-soft: rgba(255, 255, 255, 0.04);
+  --glass-edge: rgba(255, 255, 255, 0.10);
+  --glass-line: rgba(255, 255, 255, 0.08);
+  --glass-hi: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --surface-solid: #121826;
+  --mesh-1: rgba(79, 120, 255, 0.34); --mesh-2: rgba(34, 190, 220, 0.22); --mesh-3: rgba(150, 110, 250, 0.26); --mesh-4: rgba(236, 72, 153, 0.12);
+  --bg: #070A12;
+  --surface: var(--glass);
+  --subtle: rgba(255, 255, 255, 0.035);
+  --line: rgba(255, 255, 255, 0.08);
+  --line-soft: rgba(255, 255, 255, 0.05);
+  --field: rgba(255, 255, 255, 0.14);
+  --shadow-sm: 0 10px 30px -14px rgba(0, 0, 0, 0.6);
+  --shadow: 0 16px 40px -16px rgba(0, 0, 0, 0.75);
+  --top: rgba(10, 14, 22, 0.45);
+}
+body.ws-spec  { --mesh-1: rgba(14, 140, 170, 0.40); --mesh-2: rgba(16, 185, 129, 0.24); }
+body.ws-ops   { --mesh-1: rgba(245, 140, 30, 0.34); --mesh-2: rgba(29, 78, 216, 0.24); }
+body.ws-admin { --mesh-1: rgba(100, 116, 139, 0.36); --mesh-2: rgba(29, 78, 216, 0.22); }
+html[data-theme="dark"] body.ws-spec  { --mesh-1: rgba(34, 190, 220, 0.30); --mesh-2: rgba(16, 185, 129, 0.18); }
+html[data-theme="dark"] body.ws-ops   { --mesh-1: rgba(245, 165, 36, 0.24); --mesh-2: rgba(79, 120, 255, 0.20); }
+html[data-theme="dark"] body.ws-admin { --mesh-1: rgba(152, 162, 179, 0.22); --mesh-2: rgba(79, 120, 255, 0.20); }
+
+body {
+  background:
+    radial-gradient(1000px 700px at 12% -8%, var(--mesh-1), transparent 62%),
+    radial-gradient(900px 640px at 100% 4%, var(--mesh-2), transparent 62%),
+    radial-gradient(1000px 760px at 62% 112%, var(--mesh-3), transparent 62%),
+    radial-gradient(700px 520px at -6% 90%, var(--mesh-4), transparent 62%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+/* Frosted panels */
+.card, .card-flush, .stat, .qcard, .ws-card, .waitlist, .board-col, .step, .kcard, .choice {
+  background: var(--glass);
+  border-color: var(--glass-line);
+  box-shadow: var(--glass-hi), var(--shadow-sm);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+.kcard, .step { background: var(--glass-strong); }
+.board-col { background: var(--glass-soft); }
+.card-link:hover, .kcard:hover, .step:hover { box-shadow: var(--glass-hi), var(--shadow); border-color: var(--glass-edge); }
+.grid-head, .cal-h, .plan-check, .dialog-foot, .palette-foot { background: var(--glass-soft); }
+a.grid-row:hover, .grid-row.hover:hover, .notif:hover { background: var(--glass-soft); }
+
+/* Top bar and sidebar */
+.topbar { background: var(--top); border-bottom-color: var(--glass-line); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+.app { background: none; }
+@media (min-width: 721px) { .app { background: none; } }
+.sidebar {
+  background: linear-gradient(180deg, rgba(11, 18, 32, 0.80), rgba(15, 23, 42, 0.70));
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+html[data-theme="dark"] .sidebar { background: linear-gradient(180deg, rgba(10, 14, 24, 0.62), rgba(10, 14, 24, 0.5)); }
+.nav a:hover, .nav a.active { background: rgba(255, 255, 255, 0.08); }
+.nav a.active { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06); }
+.brand-mark { box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.06), 0 8px 20px -6px var(--accent); }
+
+/* Menus, palette, dialogs, toasts: stronger glass so text stays crisp */
+.menu, .palette-box, dialog {
+  background: var(--glass-strong);
+  border-color: var(--glass-line);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6);
+}
+.palette, dialog::backdrop { background: rgba(16, 24, 40, 0.28); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+.toast { background: rgba(16, 24, 40, 0.82); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.08); }
+html[data-theme="dark"] .toast { background: rgba(35, 44, 61, 0.8); }
+
+/* Controls */
+.btn, .search-trigger, .tb-user, input[type=text], input[type=search], input[type=date], input[type=email],
+input[type=number], input:not([type]), select, textarea, input[type=file]::file-selector-button {
+  background: var(--glass-strong);
+  border-color: var(--field);
+}
+.btn:hover, .tb-btn:hover { background: var(--glass-strong); border-color: var(--glass-edge); }
+.btn-primary { background: var(--accent); border-color: transparent; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 20px -10px var(--accent); }
+.btn-primary:hover { background: var(--accent); }
+.btn-ghost { background: transparent; box-shadow: none; border-color: transparent; }
+.btn-ghost:hover { background: var(--glass-soft); }
+.btn-danger { border-color: var(--red-line); }
+select option { background: var(--surface-solid); color: var(--ink); }
+.seg { background: var(--glass-soft); border-color: var(--glass-line); }
+.seg a.on { background: var(--glass-strong); }
+.tb-count { border-color: var(--surface-solid); }
+
+/* Pieces that must stay opaque to read correctly */
+.ring > span { background: var(--surface-solid); }
+.email-body { background: var(--glass-soft); }
+
+/* Sign-in */
+.signin { background: inherit; }
+.signin-hero { background: radial-gradient(1200px 500px at -10% -20%, rgba(29, 78, 216, 0.6), transparent 60%), radial-gradient(800px 400px at 120% 120%, rgba(14, 116, 144, 0.5), transparent 60%), radial-gradient(600px 400px at 70% 30%, rgba(89, 37, 220, 0.35), transparent 60%), var(--side); }
+
+/* Without backdrop-filter, translucent panels would be hard to read: make them solid. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root { --glass: #FFFFFF; --glass-strong: #FFFFFF; --glass-soft: #F9FAFB; --top: rgba(244, 245, 247, 0.96); }
+  html[data-theme="dark"] { --glass: #121826; --glass-strong: #161D2C; --glass-soft: #161D2C; --top: rgba(11, 15, 23, 0.96); }
+  .sidebar { background: var(--side); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root { --glass: #FFFFFF; --glass-strong: #FFFFFF; --glass-soft: #F9FAFB; }
+  html[data-theme="dark"] { --glass: #121826; --glass-strong: #161D2C; --glass-soft: #161D2C; }
+}
+
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

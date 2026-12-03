@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-03T09:24:14.304Z",
+        "reason": "project design system: base.html loads Inter from the approved ATIOS Product Design canvas"
+      }
+    ]
+  }
+}

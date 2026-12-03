@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings, get_settings
 from app.enums import OutboxStatus
 from app.models import Client, OutboxEvent, Request, Task, TeamMember
-from app.notify import TEAMS_PREFIX, Notifier
+from app.notify import TEAMS_DM_PREFIX, TEAMS_PREFIX, Notifier
 from app.outbox import EventType
 
 log = logging.getLogger("atios.worker")
@@ -185,9 +185,12 @@ def _task(session: Session, task_id: int) -> Task:
 
 
 def _destination(member: TeamMember | None, settings: Settings) -> str | None:
-    """Slack user id in slack mode; "teams:<name>" in teams mode. None if unreachable."""
+    """Slack user id in slack mode; "teams:<name>" in teams (channel) mode; "teams-dm:<email>"
+    in teams_dm mode. None if unreachable."""
     if member is None or not member.is_active:
         return None
+    if settings.notify_backend == "teams_dm":
+        return TEAMS_DM_PREFIX + member.email.lower()
     if settings.notify_backend == "teams":
         return TEAMS_PREFIX + member.name
     return member.slack_user_id or None
@@ -214,6 +217,10 @@ def _am_slack(session: Session, client_id: int | None, settings: Settings) -> st
 
 
 def _triage(settings: Settings) -> str:
+    if settings.notify_backend == "teams_dm":
+        if not settings.teams_webhook_url:
+            raise Undeliverable("no recipient and TEAMS_WEBHOOK_URL (triage channel) is not set")
+        return TEAMS_PREFIX
     if settings.notify_backend == "teams":
         return TEAMS_PREFIX  # the Teams channel itself
     if not settings.slack_triage_channel:
@@ -307,6 +314,17 @@ def main() -> None:
 
 
 def build_notifier(settings: Settings) -> Notifier:
+    if settings.notify_backend == "teams_dm":
+        need = (settings.ms_tenant_id, settings.ms_client_id, settings.ms_client_secret,
+                settings.ms_refresh_token)
+        if not all(need):
+            raise SystemExit("NOTIFY_BACKEND=teams_dm needs MS_TENANT_ID, MS_CLIENT_ID, "
+                             "MS_CLIENT_SECRET and MS_REFRESH_TOKEN")
+        from app.notify import TeamsGraphNotifier, TeamsWebhookNotifier
+
+        channel = TeamsWebhookNotifier(settings.teams_webhook_url) \
+            if settings.teams_webhook_url else None
+        return TeamsGraphNotifier(*need, channel=channel)
     if settings.notify_backend == "teams":
         if not settings.teams_webhook_url:
             raise SystemExit("NOTIFY_BACKEND=teams needs TEAMS_WEBHOOK_URL")

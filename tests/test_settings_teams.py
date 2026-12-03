@@ -80,7 +80,76 @@ def test_teams_notifier_posts_adaptive_card():
         TeamsWebhookNotifier("http://insecure")
 
 
+def graph_fake():
+    calls = []
+
+    def handler(request):
+        url = str(request.url)
+        calls.append((request.method, url, request.content))
+        if "oauth2/v2.0/token" in url:
+            return httpx2.Response(200, json={"access_token": "AT", "refresh_token": "RT2",
+                                              "expires_in": 3600})
+        assert request.headers["authorization"] == "Bearer AT"
+        if url.endswith("/me?$select=id"):
+            return httpx2.Response(200, json={"id": "svc-id"})
+        if url.endswith("/chats"):
+            return httpx2.Response(201, json={"id": "chat-1"})
+        if url.endswith("/chats/chat-1/messages"):
+            return httpx2.Response(201, json={"id": "m"})
+        return httpx2.Response(404)
+
+    return calls, httpx2.Client(transport=httpx2.MockTransport(handler))
+
+
+def test_teams_graph_notifier_opens_one_chat_per_person_and_posts_html():
+    from app.notify import TeamsGraphNotifier
+
+    calls, http = graph_fake()
+    n = TeamsGraphNotifier("tenant", "cid", "secret", "RT1", http=http)
+    n.send("teams-dm:Dee@Envigo.example", "Ready to start: *Banner*\nhttps://atios.x/tasks/1")
+    n.send("teams-dm:dee@envigo.example", "second")
+    methods = [(m, u.split("/v1.0")[-1] if "/v1.0" in u else "token") for m, u, _ in calls]
+    # one token, one /me, one chat create, two messages
+    assert methods == [("POST", "token"), ("GET", "/me?$select=id"), ("POST", "/chats"),
+                       ("POST", "/chats/chat-1/messages"), ("POST", "/chats/chat-1/messages")]
+    chat_body = json.loads(calls[2][2])
+    assert chat_body["chatType"] == "oneOnOne"
+    assert chat_body["members"][1]["user@odata.bind"].endswith("users('dee@envigo.example')")
+    content = json.loads(calls[3][2])["body"]["content"]
+    assert content == ('Ready to start: <b>Banner</b><br>'
+                       '<a href="https://atios.x/tasks/1">https://atios.x/tasks/1</a>')
+    assert n._refresh == "RT2"  # rotated refresh token kept
+
+
+def test_teams_graph_notifier_channel_fallback():
+    from app.notify import TeamsGraphNotifier
+
+    _, http = graph_fake()
+    with pytest.raises(RuntimeError):
+        TeamsGraphNotifier("t", "c", "s", "r", http=http).send("teams:", "triage")
+    channel = FakeNotifier()
+    TeamsGraphNotifier("t", "c", "s", "r", channel=channel, http=http).send("teams:", "triage")
+    assert channel.sent == [("teams:", "triage")]
+
+
+def test_teams_dm_mode_routes_by_work_email(factory, w):  # noqa: F811
+    from app.state_machine import dispatch_request
+
+    with factory.begin() as s:
+        dispatch_request(s, w["req"])
+    notifier = FakeNotifier()
+    settings = Settings(notify_backend="teams_dm")
+    while deliver_one(factory, notifier, settings):
+        pass
+    assert f"teams-dm:am@{DOMAIN}" in {d for d, _ in notifier.sent}
+
+
 def test_build_notifier_requires_config():
+    with pytest.raises(SystemExit):
+        build_notifier(Settings(notify_backend="teams_dm", ms_tenant_id="t"))
+    assert type(build_notifier(Settings(
+        notify_backend="teams_dm", ms_tenant_id="t", ms_client_id="c", ms_client_secret="s",
+        ms_refresh_token="r"))).__name__ == "TeamsGraphNotifier"
     with pytest.raises(SystemExit):
         build_notifier(Settings(notify_backend="teams", teams_webhook_url=""))
     with pytest.raises(SystemExit):

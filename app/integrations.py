@@ -64,6 +64,7 @@ def status(s: Session, settings: Settings) -> list[Integration]:
     vn_sent, vn_err = _outbox(s, (EventType.TRANSCRIBE_MEDIA,))
     last_llm = s.scalar(select(func.max(LlmCall.created_at)))
     teams = settings.notify_backend == "teams"
+    teams_dm = settings.notify_backend == "teams_dm"
     boxes = s.scalars(select(Mailbox).where(Mailbox.is_active.is_(True))).all()
     mailbox_count = len(boxes)
     mailbox_error = next((f"{b.address}: {b.last_error}" for b in boxes if b.last_error), None)
@@ -77,6 +78,13 @@ def status(s: Session, settings: Settings) -> list[Integration]:
                                            settings.google_workspace_domain),
                     f"Workspace domain: {settings.google_workspace_domain or '—'}",
                     [("OAuth redirect URI", f"{base}/auth/callback")]),
+        Integration("Alerts (Teams direct messages)", bool(
+                        settings.ms_tenant_id and settings.ms_client_id and
+                        settings.ms_client_secret and settings.ms_refresh_token),
+                    "Microsoft Graph, sent as the ATIOS service account · triage channel: "
+                    + ("webhook set" if settings.teams_webhook_url else "— (unknown senders skipped)"),
+                    [], alerts_sent, alerts_err)
+        if teams_dm else
         Integration("Alerts (Teams channel)" if teams else "Alerts (Slack DMs)",
                     bool(settings.teams_webhook_url) if teams else bool(settings.slack_bot_token),
                     "Teams incoming webhook" if teams else

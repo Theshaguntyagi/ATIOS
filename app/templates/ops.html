@@ -97,6 +97,11 @@
       <div><span class="tiny muted">Avg AI time</span><div class="strong" style="font-size:18px">{{ (llm.avg_latency_ms / 1000) | round(1) }} s</div></div>
       <div><span class="tiny muted">{{ 'AI cost' if llm.cost_usd is not none else 'Tokens' }}</span><div class="strong" style="font-size:18px">{{ ('$%.2f' % llm.cost_usd) if llm.cost_usd is not none else '{:,}'.format(llm.prompt_tokens + llm.completion_tokens) }}</div></div>
     </div>
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;border-top:1px solid var(--line-soft);padding-top:12px">
+      <div><span class="tiny muted">Request → AM alert (median)</span><div class="strong" style="font-size:18px">{{ ('%s s' % latency.p50_s) if latency.p50_s is not none else '—' }}</div></div>
+      <div><span class="tiny muted">90% of alerts within</span><div class="strong" style="font-size:18px">{{ ('%s s' % latency.p90_s) if latency.p90_s is not none else '—' }}</div></div>
+      <div><span class="tiny muted">Within {{ latency.target_s | int }} s target</span><div class="strong{{ ' danger-text' if latency.within_target_pct is not none and latency.within_target_pct < 80 }}" style="font-size:18px">{{ ('%s%%' % latency.within_target_pct) if latency.within_target_pct is not none else '—' }}</div></div>
+    </div>
     <a class="small strong" href="/ops/ai">See failures and add lessons →</a>
   </section>
 </div>

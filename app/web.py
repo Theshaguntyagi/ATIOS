@@ -565,6 +565,7 @@ def build_router(
                 "edits": metrics.edit_rate(s),
                 "llm": metrics.llm_usage(s, 30, settings.llm_cost_per_1k_input,
                                          settings.llm_cost_per_1k_output),
+                "latency": metrics.alert_latency(s),
                 "names": dict(s.execute(select(TeamMember.id, TeamMember.name)).all()),
                 "flight": {"total": sum(counts.values()), "ready": counts.get(S.READY, 0),
                            "in_progress": counts.get(S.IN_PROGRESS, 0),

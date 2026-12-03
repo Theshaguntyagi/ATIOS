@@ -89,6 +89,27 @@ def test_load_burn_breaches_and_health(factory, w):  # noqa: F811
         assert health(s)["unassigned_open_tasks"] == 1  # t1 has no assignee
 
 
+def test_alert_latency_measures_request_to_draft_alert(factory, w):  # noqa: F811
+    from app.enums import OutboxStatus
+    from app.metrics import alert_latency
+    from app.models import OutboxEvent
+
+    now = datetime.now(UTC)
+    with factory.begin() as s:
+        rid = s.get(Request, w["req"]).id
+        s.get(Request, rid).created_at = now - timedelta(seconds=60)
+        for secs in (4, 8, 30):  # three alerts for the same request, 4/8/30 s after intake
+            s.add(OutboxEvent(event_type="draft_ready", payload={"request_id": rid},
+                              status=OutboxStatus.SENT,
+                              sent_at=now - timedelta(seconds=60 - secs)))
+        s.add(OutboxEvent(event_type="draft_ready", payload={"request_id": rid}))  # unsent
+    with factory() as s:
+        lat = alert_latency(s)
+    # the fixture's own draft alert is still pending, so only these three count
+    assert lat["alerts"] == 3 and lat["p50_s"] == 8.0 and lat["within_target_pct"] == 67
+    assert "Request → AM alert" in as_("am").get("/ops").text
+
+
 def test_ops_page_access(factory, w):  # noqa: F811
     assert as_("dee").get("/ops").status_code == 403
     page = as_("am").get("/ops")

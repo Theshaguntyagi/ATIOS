@@ -203,6 +203,26 @@ def llm_usage(session: Session, days: int = 30, cost_in: float = 0.0,
             "calls_per_request": round(calls / requests, 2) if requests else None}
 
 
+def alert_latency(session: Session, days: int = 30, target_s: float = 10.0) -> dict[str, Any]:
+    """PRD 3: "The AM receives a Slack notification within 10 seconds". Measured from the
+    moment ATIOS received the request to the moment its draft-ready alert was sent."""
+    since = datetime.now(UTC) - timedelta(days=days)
+    seconds = func.extract("epoch", OutboxEvent.sent_at - Request.created_at)
+    n, p50, p90, within = session.execute(
+        select(func.count(), func.percentile_cont(0.5).within_group(seconds),
+               func.percentile_cont(0.9).within_group(seconds),
+               func.count().filter(seconds <= target_s))
+        .select_from(OutboxEvent)
+        .join(Request, Request.id == OutboxEvent.payload["request_id"].as_integer())
+        .where(OutboxEvent.event_type == "draft_ready", OutboxEvent.status == OutboxStatus.SENT,
+               OutboxEvent.sent_at >= since)
+    ).one()
+    return {"days": days, "target_s": target_s, "alerts": n,
+            "p50_s": round(float(p50), 1) if p50 is not None else None,
+            "p90_s": round(float(p90), 1) if p90 is not None else None,
+            "within_target_pct": round(100 * within / n) if n else None}
+
+
 def health(session: Session) -> dict[str, int]:
     def count(q) -> int:
         return session.scalar(select(func.count()).select_from(q.subquery())) or 0

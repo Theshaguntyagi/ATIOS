@@ -190,6 +190,14 @@ class GmailApiClient:
         )
         return parse_gmail_message(data)
 
+    def watch(self, topic: str) -> dict[str, Any]:
+        """Push changes to the ATIOS/Process label to Pub/Sub. Expires after 7 days: renew
+        daily (users.watch is idempotent per mailbox)."""
+        throttle("gmail").acquire()
+        return self._svc.users().watch(userId="me", body={
+            "topicName": topic, "labelIds": [self._labels[PROCESS_LABEL]],
+            "labelFilterBehavior": "INCLUDE"}).execute(num_retries=3)
+
     def mark_processed(self, message_id: str) -> None:
         throttle("gmail").acquire()
         self._svc.users().messages().modify(
@@ -204,14 +212,17 @@ class GmailApiClient:
 
 def poll_mailboxes(
     factory: sessionmaker[Session], connect: Callable[[Mailbox], GmailClient],
-    cache: dict[str, GmailClient] | None = None,
+    cache: dict[str, GmailClient] | None = None, only: set[str] | None = None,
 ) -> dict[str, PollStats]:
-    """Poll every active mailbox in the DB. One failing mailbox never stops the others; its
-    error is recorded on the mailbox row (shown on /settings)."""
+    """Poll every active mailbox in the DB (or just `only`, e.g. the ones a Gmail push named).
+    One failing mailbox never stops the others; its error is recorded on the mailbox row
+    (shown on /settings)."""
     cache = {} if cache is None else cache
     with factory() as s:
-        boxes = list(s.scalars(select(Mailbox).where(Mailbox.is_active.is_(True))
-                               .order_by(Mailbox.id)))
+        q = select(Mailbox).where(Mailbox.is_active.is_(True)).order_by(Mailbox.id)
+        if only:
+            q = q.where(Mailbox.address.in_(sorted(only)))
+        boxes = list(s.scalars(q))
     results: dict[str, PollStats] = {}
     for box in boxes:
         error: str | None = None
@@ -235,6 +246,23 @@ def poll_mailboxes(
             if stats.ingested:
                 row.last_ingested_at = row.last_polled_at
     return results
+
+
+def renew_watches(factory: sessionmaker[Session], connect: Callable[[Mailbox], GmailClient],
+                  cache: dict[str, GmailClient], topic: str) -> dict[str, str | None]:
+    """(Re)register the Pub/Sub watch on every active mailbox. Returns address -> error."""
+    with factory() as s:
+        boxes = list(s.scalars(select(Mailbox).where(Mailbox.is_active.is_(True))))
+    out: dict[str, str | None] = {}
+    for box in boxes:
+        try:
+            client = cache.get(box.address) or cache.setdefault(box.address, connect(box))
+            client.watch(topic)  # type: ignore[attr-defined]
+            out[box.address] = None
+        except Exception as exc:  # noqa: BLE001 - polling still covers this mailbox
+            out[box.address] = f"watch failed: {type(exc).__name__}: {exc}"[:1000]
+            log.warning("gmail watch for %s failed: %s", box.address, exc)
+    return out
 
 
 def connector(settings: Any) -> Callable[[Mailbox], GmailClient]:
@@ -268,19 +296,27 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     from app.config import get_settings
     from app.db import SessionLocal
+    from app.wake import GMAIL, Waiter
 
     s = get_settings()
     ensure_env_mailbox(SessionLocal, s)
     connect, cache = connector(s), {}
-    log.info("gmail poller started")
+    waiter = Waiter(s.database_url, GMAIL)
+    last_watch = 0.0
+    only: set[str] | None = None  # None = every mailbox (the polling fallback)
+    log.info("gmail poller started (push %s)", "on" if s.gmail_pubsub_topic else "off")
     while True:
         try:
-            for address, stats in poll_mailboxes(SessionLocal, connect, cache).items():
+            if s.gmail_pubsub_topic and time.monotonic() - last_watch > 24 * 3600:
+                renew_watches(SessionLocal, connect, cache, s.gmail_pubsub_topic)
+                last_watch = time.monotonic()
+            for address, stats in poll_mailboxes(SessionLocal, connect, cache, only).items():
                 if stats.seen:
                     log.info("poll %s: %s", address, stats)
         except Exception:
             log.exception("gmail poll failed")
-        time.sleep(s.gmail_poll_seconds)
+        woken = waiter.wait(s.gmail_poll_seconds)  # a Gmail push wakes us at once
+        only = {a for a in woken if a} or None
 
 
 if __name__ == "__main__":

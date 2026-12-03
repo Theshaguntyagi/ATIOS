@@ -150,4 +150,9 @@ def ingest_message(
         .on_conflict_do_nothing(constraint="uq_request_source_external")
         .returning(Request.id)
     )
-    return session.execute(stmt).scalar_one_or_none()
+    request_id = session.execute(stmt).scalar_one_or_none()
+    if request_id is not None:
+        from app import wake
+
+        wake.signal(session, wake.DECOMPOSE, str(request_id))  # AI starts on commit
+    return request_id

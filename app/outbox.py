@@ -25,7 +25,8 @@ def enqueue(session: Session, event_type: str, payload: dict[str, Any]) -> None:
     """Record a side effect in the caller's transaction. Sent later by the outbox worker.
 
     Events that alert a person also get an in-app notification in the same transaction."""
-    from app import notifications
+    from app import notifications, wake
 
     session.add(OutboxEvent(event_type=event_type, payload=payload))
     notifications.from_event(session, event_type, payload)
+    wake.signal(session, wake.OUTBOX)  # delivered on commit: the worker sends right away

@@ -50,8 +50,15 @@ class Settings(BaseSettings):
     gmail_token_file: str = ""
     gmail_service_account_file: str = ""
     gmail_mailbox: str = ""
-    # PRD: AM alert within ~10s of labelling. Polling (not Pub/Sub) adds up to this delay.
+    # PRD: AM alert within ~10s of labelling. Without push, polling adds up to this delay.
     gmail_poll_seconds: float = 10.0
+    # Gmail push (PRD 2: Pub/Sub). Topic "projects/<p>/topics/<t>" (grant
+    # gmail-api-push@system.gserviceaccount.com Publisher on it) and an authenticated push
+    # subscription to {BASE_URL}/webhooks/gmail signed as GMAIL_PUSH_SERVICE_ACCOUNT. The
+    # poller registers/renews the watch daily; polling stays on as a fallback.
+    gmail_pubsub_topic: str = ""
+    gmail_push_service_account: str = ""
+    gmail_push_audience: str = ""  # default: {BASE_URL}/webhooks/gmail
 
     # LLM via the Bifrost gateway (OpenAI-compatible /chat/completions).
     llm_base_url: str = ""  # e.g. https://bifrost.internal/v1

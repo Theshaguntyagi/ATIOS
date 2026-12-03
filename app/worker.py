@@ -284,7 +284,10 @@ def process_one(
 
 def run_forever(factory: sessionmaker[Session], notifier: Notifier, settings: Settings,
                 **integrations: Any) -> None:
+    from app.wake import OUTBOX, Waiter
+
     log.info("outbox worker started with %s", sorted(k for k, v in integrations.items() if v))
+    waiter = Waiter(settings.database_url, OUTBOX)
     last_purge = 0.0
     while True:
         try:
@@ -302,7 +305,7 @@ def run_forever(factory: sessionmaker[Session], notifier: Notifier, settings: Se
                 last_purge = time.monotonic()
         except Exception:
             log.exception("outbox loop error")
-        time.sleep(settings.outbox_poll_seconds)
+        waiter.wait(settings.outbox_poll_seconds)  # woken at once by outbox.enqueue
 
 
 def main() -> None:

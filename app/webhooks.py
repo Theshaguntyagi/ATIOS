@@ -77,6 +77,39 @@ def verify_twilio_signature(auth_token: str, url: str, params: dict[str, str],
     return RequestValidator(auth_token).validate(url, params, signature)
 
 
+def verify_google_push_token(authorization: str | None, audience: str,
+                             service_account: str) -> bool:
+    """Pub/Sub authenticated push: "Authorization: Bearer <Google-signed OIDC token>" whose
+    audience is our endpoint and whose email is the push subscription's service account."""
+    if not (authorization and authorization.lower().startswith("bearer ") and service_account):
+        return False
+    from google.auth.transport.requests import Request as GoogleRequest
+    from google.oauth2 import id_token
+
+    try:
+        claims = id_token.verify_oauth2_token(authorization[7:].strip(), GoogleRequest(),
+                                              audience=audience)
+    except ValueError:
+        return False
+    return bool(claims.get("email_verified")) and \
+        str(claims.get("email", "")).lower() == service_account.lower()
+
+
+def gmail_push_mailbox(body: dict[str, Any]) -> str | None:
+    """Pub/Sub push body -> the mailbox address Gmail says changed."""
+    import base64
+
+    data = (body.get("message") or {}).get("data")
+    if not data:
+        return None
+    try:
+        decoded = json.loads(base64.b64decode(data + "=" * (-len(data) % 4)))
+    except ValueError:
+        return None
+    address = str(decoded.get("emailAddress") or "").strip().lower()
+    return address or None
+
+
 class RateLimiter:
     """Sliding one-minute window per key, in process memory (enough for one app instance)."""
 
@@ -165,6 +198,30 @@ def build_router(
                 return {"result": "duplicate"}
             enqueue(s, EventType.FIREFLIES_FETCH, {"meeting_id": mid})
         return {"result": "queued"}
+
+    @router.post("/webhooks/gmail")
+    async def gmail_push(request: Request) -> Response:
+        """Gmail watch -> Pub/Sub push. Wakes the Gmail poller for that mailbox right away
+        (the poller still polls every GMAIL_POLL_SECONDS as a fallback). Pub/Sub retries
+        anything that isn't 2xx, so a message we can't use is acknowledged with 204."""
+        guard("gmail", settings.gmail_push_service_account)
+        audience = settings.gmail_push_audience or \
+            settings.base_url.rstrip("/") + "/webhooks/gmail"
+        if not verify_google_push_token(request.headers.get("authorization"), audience,
+                                        settings.gmail_push_service_account):
+            raise bad_signature("gmail")
+        try:
+            body = json.loads(await request.body() or b"{}")
+        except ValueError:
+            return Response(status_code=204)
+        address = gmail_push_mailbox(body if isinstance(body, dict) else {})
+        if address is None:
+            return Response(status_code=204)
+        from app import wake
+
+        with factory.begin() as s:
+            wake.signal(s, wake.GMAIL, address)
+        return Response(status_code=204)
 
     @router.post("/webhooks/otter")
     async def otter_webhook(request: Request) -> dict[str, Any]:

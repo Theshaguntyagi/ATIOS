@@ -424,19 +424,27 @@ def _short_error(exc: Exception) -> str:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     from app.db import SessionLocal
+    from app.wake import DECOMPOSE, Waiter
 
     settings = get_settings()
     decomposer = GatewayDecomposer(settings)
+    waiter = Waiter(settings.database_url, DECOMPOSE)
     log.info("decomposition worker started")
     while True:
+        backoff = False
         try:
             while process_one(SessionLocal, decomposer, settings):
                 pass
         except TransportError as exc:
             log.warning("LLM gateway problem, will retry: %s", exc)
+            backoff = True
         except Exception:
             log.exception("decomposition loop error")
-        time.sleep(settings.decompose_poll_seconds)
+            backoff = True
+        if backoff:  # don't hammer a failing gateway just because new work keeps arriving
+            time.sleep(settings.decompose_poll_seconds)
+        else:  # new requests wake us at once; the timeout keeps polling as a fallback
+            waiter.wait(settings.decompose_poll_seconds)
 
 
 if __name__ == "__main__":

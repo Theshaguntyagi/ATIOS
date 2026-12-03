@@ -48,6 +48,18 @@ Sign in with Google, then add clients, contacts and the team at `/admin`.
 | Jira webhook (issue updated/created, worklog created/updated/deleted). Register via the REST API with a secret so it's signed. | `/webhooks/jira` | JIRA_WEBHOOK_SECRET |
 | Fireflies webhook (V2, `meeting.transcribed`) | `/webhooks/fireflies` | FIREFLIES_WEBHOOK_SECRET |
 | Twilio WhatsApp "when a message comes in" | `/webhooks/twilio` | TWILIO_AUTH_TOKEN |
+| Otter.ai: Zapier zap "New recording" → Webhooks POST (JSON), header `X-ATIOS-Token` | `/webhooks/otter` | OTTER_WEBHOOK_SECRET |
+| Gmail push: Pub/Sub **authenticated push** subscription on GMAIL_PUBSUB_TOPIC (the Gmail poller registers and renews the watch itself) | `/webhooks/gmail` | GMAIL_PUSH_SERVICE_ACCOUNT |
+
+Slack: the draft alert has **Approve & dispatch**, **Edit in Slack** (a modal to change task
+titles, roles, hours and assignees, remove tasks, and approve) and **Review first**. The modal
+needs SLACK_BOT_TOKEN and interactivity; drafts over 15 tasks link to the web page instead.
+
+Teams direct messages (`NOTIFY_BACKEND=teams_dm`): register an Entra app (delegated
+`Chat.Create`, `ChatMessage.Send`, `User.ReadBasic.All`, admin consent, "Allow public client
+flows" on), put its tenant/client/secret in `.env`, then run `uv run python -m scripts.ms_token`
+and sign in as the sending account (e.g. `atios@yourcompany.com`). People are messaged by their
+roster email. TEAMS_WEBHOOK_URL is the triage channel.
 
 After setting up, open `/settings` as an admin: it shows which integrations are configured,
 the exact URLs above for your domain, last activity and last error, and can send you a test
@@ -59,6 +71,14 @@ ID) so "Send to ATIOS" requests are matched automatically.
 - Backups: `docker compose ... exec postgres pg_dump -U atios atios | gzip > atios-$(date +%F).sql.gz` (daily cron, copy off-box).
 - Upgrade: `git pull && docker compose ... up -d --build` (migrations run automatically).
 - Retention: the worker purges bodies of closed requests older than RETENTION_DAYS hourly.
+- Size: tested with 220 people, 1,500 requests and ~4,900 tasks on 2 web workers: 203 people
+  browsing at ~10 pages/s gave p50 19 ms / p95 73 ms, no errors. Reproduce with
+  `DATABASE_URL=.../atios_scale uv run python -m scripts.seed_scale` (refuses any database
+  not named *scale*). Keep web workers × (DB_POOL_SIZE + DB_MAX_OVERFLOW) under Postgres
+  `max_connections`; each background worker holds 2 connections (one is its LISTEN wake-up).
+- Speed: new requests and outbox events wake the AI and alert workers instantly (Postgres
+  LISTEN/NOTIFY); polling stays on as a fallback. `/ops` shows request → AM alert time
+  against the 10-second target.
 
 ## Credentials checklist
 - Google OAuth client (Web app, consent screen *Internal*), Workspace domain
@@ -67,5 +87,8 @@ ID) so "Send to ATIOS" requests are matched automatically.
 - Gmail: token file for the intake mailbox, or service account + delegation
 - Jira: site URL, bot user email, API token; webhook secret; per-client project keys in /admin
 - Fireflies: API key + webhook secret
+- Otter.ai: a Zapier account (Otter has no public webhook API) + OTTER_WEBHOOK_SECRET
+- Gmail push (optional): GCP Pub/Sub topic + push subscription + its service account
+- Teams DMs (optional): Entra app + sending account (see above)
 - Twilio: account SID + auth token, WhatsApp sender
 - S3 bucket (optional) + IAM role with s3:GetObject/PutObject on it

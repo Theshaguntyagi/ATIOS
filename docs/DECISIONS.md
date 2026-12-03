@@ -109,3 +109,26 @@ engine. JSON schema: `docs/dispatch_payload.schema.json`. Changes need both deve
 ## 7. Pilot success metric
 At least 60% of drafts approved with zero or minor edits; AM minutes per request measured
 before vs after.
+
+## 8. Remaining PRD items (Dec 2026)
+- AM = **assistant manager** in this organisation (the PRD says account manager).
+- Jira sprint dates: a task follows its issue's due date, else the end of its latest open
+  sprint. A later date shifts every not-done downstream task by the same number of days
+  (`app/schedule.py`, rows locked in id order, audited) and alerts the AM and assignees.
+  An earlier date never pulls downstream work in.
+- Otter.ai has no public webhook API: transcripts arrive through a Zapier zap to
+  `/webhooks/otter` (shared-token header), matched to a client by attendee emails.
+- Teams direct messages need delegated Graph permissions (application permissions can't
+  create chats), so ATIOS sends as one service account via a refresh token.
+- 10-second alert: Gmail push (Pub/Sub) wakes the poller, and Postgres LISTEN/NOTIFY wakes
+  the AI and outbox workers on commit; polling remains the fallback. The AI call itself is
+  the remaining latency; `/ops` reports p50/p90 and % within 10 s.
+- Slack staging modal edits titles, roles, hours, assignees, removals and approval.
+  Dependencies are edited on the web page (Slack modals have no graph editor); removing a
+  task reconnects its dependents to its parents. Same `replace_draft` path and permissions
+  as the web.
+- **Not built: WhatsApp groups.** Neither the WhatsApp Business Platform (Cloud API) nor
+  Twilio can join or read group chats; only 1:1 business conversations. Clients who use
+  groups should message the agency's WhatsApp number directly (already supported).
+- Scale: checked with 220 people / ~4,900 tasks (`scripts/seed_scale.py`). List pages
+  aggregate in SQL and cap rendered rows; DB pool is configurable.

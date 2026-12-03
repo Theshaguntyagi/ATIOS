@@ -108,11 +108,11 @@ class ClientAdmin(_View, model=Client):
     column_searchable_list = [Client.name]
     column_sortable_list = [Client.id, Client.name, Client.budget_hours]
     column_default_sort = (Client.name, False)
-    column_labels = {Client.account_manager: "Account manager", Client.budget_hours: "Retainer hours",
+    column_labels = {Client.account_manager: "Assistant manager", Client.budget_hours: "Retainer hours",
                      Client.jira_sync_enabled: "Jira sync", Client.jira_project_key: "Jira project",
                      Client.playbook_reviewed_at: "Playbook reviewed",
                      Client.playbook_reminded_at: "Playbook reminder sent",
-                     Client.created_at: "Created", Client.account_manager_id: "Account manager id"}
+                     Client.created_at: "Created", Client.account_manager_id: "Assistant manager id"}
     form_columns = [Client.name, Client.account_manager, Client.budget_hours,
                     Client.jira_sync_enabled, Client.jira_project_key, Client.playbook_reviewed_at,
                     Client.playbook]
@@ -217,7 +217,7 @@ class TeamMemberAdmin(_View, model=TeamMember):
                      TeamMember.is_active: "Active"}
     form_args = {
         "email": {"description": "Their Google Workspace email; used to sign in."},
-        "access_level": {"description": "member = specialist, am = account manager, "
+        "access_level": {"description": "member = specialist, am = assistant manager, "
                                         "ops = ops lead (read-only), admin = everything."},
         "weekly_capacity_hours": {
             "validators": [NumberRange(min=0, max=168,

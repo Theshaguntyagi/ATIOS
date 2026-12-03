@@ -25,7 +25,7 @@ from app.storage import make_storage
 
 # Sign-in page groups, in display order: (access level, label, colour, what they do)
 SIGNIN_GROUPS = [
-    (AccessLevel.AM, "Account manager", "#1D4ED8", "Review AI drafts, approve and dispatch work"),
+    (AccessLevel.AM, "Assistant manager", "#1D4ED8", "Review AI drafts, approve and dispatch work"),
     (AccessLevel.MEMBER, "Specialist", "#0E7490", "Your queue of tasks ready to start"),
     (AccessLevel.OPS, "Ops lead", "#B54708", "Team load, deadlines, budgets, AI quality"),
     (AccessLevel.ADMIN, "Admin", "#344054", "Integrations, mailboxes, team setup"),

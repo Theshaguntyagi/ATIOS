@@ -35,6 +35,6 @@
   {% endfor %}
 </div>
 {% else %}
-<div class="card empty"><span class="ill">{{ icon('briefcase', 24) }}</span><strong>No clients yet</strong><span>{% if ws == 'admin' %}Add clients under <a href="/admin/">Setup data</a> or import the setup sheet.{% else %}An admin assigns clients to account managers.{% endif %}</span></div>
+<div class="card empty"><span class="ill">{{ icon('briefcase', 24) }}</span><strong>No clients yet</strong><span>{% if ws == 'admin' %}Add clients under <a href="/admin/">Setup data</a> or import the setup sheet.{% else %}An admin assigns clients to assistant managers.{% endif %}</span></div>
 {% endif %}
 {% endblock %}

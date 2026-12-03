@@ -102,7 +102,7 @@ def test_request_page_shows_chain_and_dispatch_banner(factory, w):  # noqa: F811
 
 def test_signin_page_groups_people_by_workspace(factory, w, ops):  # noqa: F811
     page = make_client().get("/login").text
-    for label in ("Account manager", "Specialist", "Ops lead", "Admin"):
+    for label in ("Assistant manager", "Specialist", "Ops lead", "Admin"):
         assert label in page
     assert f"/auth/dev-login?email=omar%40{DOMAIN}" in page
     assert "Continue with Google" not in page  # not configured in tests

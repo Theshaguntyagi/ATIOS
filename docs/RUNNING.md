@@ -22,7 +22,7 @@ Each role lands in its own workspace (own colour, sidebar and home page):
 
 | Person | Workspace | What to try |
 |---|---|---|
-| Amy Mehta | Account manager (blue) | Inbox → **Review** the Diwali draft → edit → **Approve & dispatch**. In flight, Clients & AI lessons |
+| Amy Mehta | Assistant manager (blue) | Inbox → **Review** the Diwali draft → edit → **Approve & dispatch**. In flight, Clients & AI lessons |
 | Cy Fernandes | Specialist (teal) | My queue → **Start** the newsletter → attach a file, log time → **Mark done** |
 | Dee Kapoor | Specialist (teal) | Newsletter design appears in her queue once Cy marks his task done |
 | Omar Lal | Ops lead (amber) | Dashboard: team load, budget burn, past-due work, AI draft approval rate |

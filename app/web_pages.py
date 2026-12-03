@@ -5,7 +5,7 @@
   /clients · /clients/{id} · /team · /team/{id} · /reports (CSV)
 
 Visibility follows the same rules everywhere (`task_scope` / `client_scope`): specialists see
-their own work, account managers their clients' work (plus anything assigned to them), ops
+their own work, assistant managers their clients' work (plus anything assigned to them), ops
 and admins everything. Ops is read-only.
 """
 
@@ -75,7 +75,7 @@ def task_scope(q: Any, m: TeamMember) -> Any:
 
 def client_scope(q: Any, m: TeamMember) -> Any:
     if m.access_level == AccessLevel.MEMBER:
-        raise HTTPException(403, "client pages are for account managers, ops and admins")
+        raise HTTPException(403, "client pages are for assistant managers, ops and admins")
     if m.access_level == AccessLevel.AM:
         return q.where(Client.account_manager_id == m.id)
     return q
@@ -212,7 +212,7 @@ def register(router: APIRouter, c: Ctx) -> None:
 
     def creatable_clients(s: Session, m: TeamMember) -> list[Client]:
         if m.access_level not in (AccessLevel.AM, AccessLevel.ADMIN):
-            raise HTTPException(403, "only account managers and admins can add requests")
+            raise HTTPException(403, "only assistant managers and admins can add requests")
         return list(s.scalars(client_scope(select(Client), m).order_by(Client.name)))
 
     @router.get("/requests/new", response_class=HTMLResponse)
@@ -321,7 +321,7 @@ def register(router: APIRouter, c: Ctx) -> None:
         with factory.begin() as s:
             _, _, client = c.load_task(s, task_id, m)
             if not can_manage_request(m, client):
-                raise HTTPException(403, "only the client's account manager or an admin can "
+                raise HTTPException(403, "only the client's assistant manager or an admin can "
                                          "edit task details")
             try:
                 hours = Decimal(estimated_hours) if estimated_hours.strip() else None

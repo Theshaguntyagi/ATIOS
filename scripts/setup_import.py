@@ -307,7 +307,7 @@ def apply(session: Session, p: Plan) -> dict[str, int]:
     for a in p.accounts:
         am = members.get(a["am"])
         if am is None:
-            raise ValueError(f"account manager {a['am']} for {a['name']} is not on the Team tab "
+            raise ValueError(f"assistant manager {a['am']} for {a['name']} is not on the Team tab "
                              "or in ATIOS")
         c = clients.get(a["name"])
         if c is None:

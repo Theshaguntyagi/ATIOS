@@ -1,7 +1,7 @@
 """Server-rendered screens, one workspace per role (see app/ui.py):
 
   Specialist      /  (my queue) · /done · /tasks/{id}
-  Account manager /  (inbox) · /inflight · /queue · /requests/{id} · /ops/ai · /ops
+  Assistant manager /  (inbox) · /inflight · /queue · /requests/{id} · /ops/ai · /ops
   Ops lead        /  (dashboard) · /ops/ai
   Admin           everything above + /settings · /admin
 
@@ -74,9 +74,9 @@ ACTIONS: dict[TaskStatus, list[tuple[TaskStatus, str, bool]]] = {
     S.DONE: [(S.IN_PROGRESS, "Reopen", False)],
 }
 HINTS = {
-    S.DRAFT: "Starts once the account manager approves the plan.",
+    S.DRAFT: "Starts once the assistant manager approves the plan.",
     S.BLOCKED: "Waiting on earlier steps. It becomes ready automatically.",
-    S.READY: "Starting tells your account manager you're on it.",
+    S.READY: "Starting tells your assistant manager you're on it.",
     S.IN_PROGRESS: "Attach your work, then send it for review or mark it done.",
     S.IN_REVIEW: "Marking done hands off to the next people automatically.",
     S.DONE: "Reopen only if it needs another pass; work that depends on it is paused.",
@@ -289,7 +289,7 @@ def build_router(
             raise HTTPException(404, "request not found")
         client = s.get(Client, req.client_id) if req.client_id else None
         if not can_manage_request(m, client):
-            raise HTTPException(403, "only the client's account manager or an admin can do this")
+            raise HTTPException(403, "only the client's assistant manager or an admin can do this")
         return req, client
 
     def scoped(q: Any, m: TeamMember) -> Any:
@@ -355,7 +355,7 @@ def build_router(
     @router.get("/inflight", response_class=HTMLResponse)
     def inflight(request: Request, m: TeamMember = Depends(member)):
         if m.access_level not in (AccessLevel.AM, AccessLevel.ADMIN):
-            raise HTTPException(403, "for account managers")
+            raise HTTPException(403, "for assistant managers")
         with factory() as s:
             q = (select(WorkRequest, Client).outerjoin(Client, WorkRequest.client_id == Client.id)
                  .where(WorkRequest.status == RequestStatus.DISPATCHED)
@@ -548,7 +548,7 @@ def build_router(
     @router.get("/ops", response_class=HTMLResponse)
     def ops(request: Request, m: TeamMember = Depends(member)):
         if m.access_level == AccessLevel.MEMBER:
-            raise HTTPException(403, "the ops dashboard is for account managers, ops and admins")
+            raise HTTPException(403, "the ops dashboard is for assistant managers, ops and admins")
         return ops_page(request, m)
 
     def ops_page(request: Request, m: TeamMember) -> HTMLResponse:
@@ -610,7 +610,7 @@ def build_router(
     @router.get("/ops/ai", response_class=HTMLResponse)
     def ops_ai(request: Request, m: TeamMember = Depends(member)):
         if m.access_level == AccessLevel.MEMBER:
-            raise HTTPException(403, "for account managers, ops and admins")
+            raise HTTPException(403, "for assistant managers, ops and admins")
         with factory() as s:
             all_clients = list(s.scalars(select(Client).order_by(Client.name)))
             # AMs see their own clients; ops and admins see every client.
@@ -631,7 +631,7 @@ def build_router(
         if client is None:
             raise HTTPException(404, "client not found")
         if not can_manage_request(m, client):
-            raise HTTPException(403, "only the client's account manager or an admin can do this")
+            raise HTTPException(403, "only the client's assistant manager or an admin can do this")
         return client
 
     @router.post("/clients/{cid}/lessons", dependencies=[Depends(check_csrf)])

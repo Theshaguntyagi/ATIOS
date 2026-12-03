@@ -27,7 +27,7 @@
 {% if task.status.value == 'blocked' %}
 <div class="banner info" role="status">{{ icon('lock', 20) }}<span class="grow"><strong>Waiting on {{ task.remaining_parents }} task{{ 's' if task.remaining_parents != 1 }}.</strong> It moves to the assignee's queue automatically when they're done.</span></div>
 {% elif task.status.value == 'draft' %}
-<div class="banner info" role="status"><span class="grow"><strong>Draft.</strong> This task starts once the account manager approves the plan.</span>{% if can_manage %}<a href="/requests/{{ req.id }}">Review plan →</a>{% endif %}</div>
+<div class="banner info" role="status"><span class="grow"><strong>Draft.</strong> This task starts once the assistant manager approves the plan.</span>{% if can_manage %}<a href="/requests/{{ req.id }}">Review plan →</a>{% endif %}</div>
 {% elif task.status.value == 'done' and children %}
 <div class="banner ok" role="status">{{ icon('check', 20, 2.2) }}<span class="grow"><strong>Done.</strong> {% for c in children %}{{ names.get(c.assignee_id, 'Unassigned') }} ({{ c.title }}){{ ', ' if not loop.last }}{% endfor %} {{ 'was' if children | length == 1 else 'were' }} notified when this unblocked them.</span><a href="/">Next task →</a></div>
 {% endif %}
@@ -161,7 +161,7 @@
       <span class="muted">Estimate</span><span class="strong">{{ hours(task.estimated_hours) }}</span>
       <span class="muted">Role</span><span class="strong">{{ ROLE_LABELS.get(task.role.value) }}</span>
       <span class="muted">Due</span><span class="strong{{ ' danger-text' if urgent and task.status.value != 'done' }}">{{ due }}</span>
-      {% if am %}<span class="muted">Account manager</span><span class="strong">{{ am.name }}</span>{% endif %}
+      {% if am %}<span class="muted">Assistant manager</span><span class="strong">{{ am.name }}</span>{% endif %}
       {% if task.deliverable_template %}<span class="muted">Template</span><span class="strong">{{ task.deliverable_template | replace('_', ' ') | capitalize }}</span>{% endif %}
       {% if task.jira_key %}<span class="muted">Jira</span><span class="strong">{{ task.jira_key }}</span>{% endif %}
     </section>

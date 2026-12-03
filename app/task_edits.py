@@ -93,7 +93,7 @@ def on_comment(s: Session, task: Task, client: Client | None, by: TeamMember,
                     {"task_id": task.id, "member_id": person.id, "by": by.id,
                      "excerpt": excerpt})
             told.add(person.id)
-    # The assignee and the account manager hear about comments on the task (in-app only).
+    # The assignee and the assistant manager hear about comments on the task (in-app only).
     for mid in (task.assignee_id, client.account_manager_id if client else None):
         if mid is not None and mid not in told:
             notifications.notify(s, mid, "comment", f"{by.name} commented on “{task.title}”",
@@ -103,7 +103,7 @@ def on_comment(s: Session, task: Task, client: Client | None, by: TeamMember,
 
 def on_status(s: Session, task: Task, client: Client | None, by: TeamMember,
               target: TaskStatus) -> None:
-    """Tell the account manager when work is handed to review or finished."""
+    """Tell the assistant manager when work is handed to review or finished."""
     if client is None or target not in (TaskStatus.IN_REVIEW, TaskStatus.DONE):
         return
     verb = "sent to review" if target == TaskStatus.IN_REVIEW else "finished"

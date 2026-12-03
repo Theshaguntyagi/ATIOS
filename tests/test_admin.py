@@ -55,7 +55,7 @@ def test_every_page_opens(admin, setup):
 def test_names_labels_and_way_back_to_app(admin, setup):
     index = admin.get("/admin/client/list").text
     assert "Amy Mehta" in index  # the AM by name, not "2"
-    assert "Account manager" in index
+    assert "Assistant manager" in index
     assert "Mailboxes" in index and "Task dependencies" in index
     assert "Mailboxs" not in index and "dependencys" not in index
     assert 'href="/"' in index  # back to the ATIOS workspace

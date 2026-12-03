@@ -255,7 +255,7 @@ def _approve_from_slack(factory: sessionmaker[Session], slack_user_id: str, rid:
             return f"Request #{rid} no longer exists."
         client = s.get(Client, req.client_id) if req.client_id else None
         if not can_manage_request(member, client):
-            return "Only the client's account manager or an admin can approve this draft."
+            return "Only the client's assistant manager or an admin can approve this draft."
         try:
             tasks = dispatch_request(s, rid, actor=member_actor(member.id))
         except InvalidRequestState:

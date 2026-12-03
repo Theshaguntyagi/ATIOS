@@ -50,7 +50,7 @@
       <span class="section-title">Details</span>
       <dl class="kv" style="margin:0">
         <dt>Role</dt><dd>{{ ROLE_LABELS.get(p.role.value) }}</dd>
-        <dt>Workspace</dt><dd>{{ {'admin':'Admin','am':'Account manager','member':'Specialist','ops':'Ops lead'}[p.access_level.value] }}</dd>
+        <dt>Workspace</dt><dd>{{ {'admin':'Admin','am':'Assistant manager','member':'Specialist','ops':'Ops lead'}[p.access_level.value] }}</dd>
         <dt>Capacity</dt><dd>{{ hours(p.weekly_capacity_hours) }} / week</dd>
         <dt>Slack</dt><dd>{{ 'Connected' if p.slack_user_id else 'Not linked' }}</dd>
         {% if clients %}<dt>Accounts</dt><dd>{% for c in clients %}<a href="/clients/{{ c.id }}">{{ c.name }}</a>{{ ', ' if not loop.last }}{% endfor %}</dd>{% endif %}

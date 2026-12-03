@@ -16,7 +16,7 @@
     <a class="grid-row team-grid" href="/team/{{ p.id }}"{% if not show_load %} style="grid-template-columns:minmax(0,2fr) minmax(0,1fr);min-width:0"{% endif %}>
       <span class="row" style="gap:12px;flex-wrap:nowrap;min-width:0"><span class="avatar {{ avc(p.id) }}">{{ initials(p.name) }}</span>
         <span style="min-width:0"><span class="row-title ellipsis">{{ p.name }}{% if p.id == me.id %} <span class="pill pill-sm">You</span>{% endif %}</span><span class="row-sub">{{ p.email }}</span></span></span>
-      <span class="small">{{ {'admin':'Admin','am':'Account manager','member':'Specialist','ops':'Ops lead'}[p.access_level.value] }}{% if clients_of.get(p.id) %}<span class="row-sub">{{ clients_of[p.id] | join(', ') }}</span>{% endif %}</span>
+      <span class="small">{{ {'admin':'Admin','am':'Assistant manager','member':'Specialist','ops':'Ops lead'}[p.access_level.value] }}{% if clients_of.get(p.id) %}<span class="row-sub">{{ clients_of[p.id] | join(', ') }}</span>{% endif %}</span>
       {% if show_load %}
       <span class="stack" style="gap:6px"><span class="spread tiny"><span class="muted">{{ n }} open · {{ hours(h) }}</span><span class="strong{{ ' danger-text' if u > 100 }}">{{ u }}% of {{ hours(p.weekly_capacity_hours) }}</span></span>
         <span class="meter thin"><div class="{{ 'red' if u > 100 else 'amber' if u >= 80 else 'accent' }}" style="width:{{ [u, 100] | min }}%"></div></span></span>

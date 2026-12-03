@@ -1,7 +1,7 @@
 """View helpers for the server-rendered UI: workspaces, navigation, chain layout, formatting.
 
 Each role gets its own workspace (accent colour, sidebar, home page):
-  member → Specialist (teal) · am → Account manager (blue) · ops → Ops lead (amber)
+  member → Specialist (teal) · am → Assistant manager (blue) · ops → Ops lead (amber)
   admin → Admin (slate; sees every section).
 """
 
@@ -21,7 +21,7 @@ from app.models import Request as WorkRequest
 
 WORKSPACES = {
     "spec": "Specialist",
-    "am": "Account manager",
+    "am": "Assistant manager",
     "ops": "Ops lead",
     "admin": "Admin",
 }
@@ -36,7 +36,7 @@ SOURCE_LABELS = {"gmail": "Email", "fireflies": "Meeting transcript", "whatsapp"
 SOURCE_ICONS = {"gmail": "mail", "fireflies": "video", "whatsapp": "mic", "slack": "chat",
                 "manual": "file"}
 ROLE_LABELS = {"copywriter": "Copywriter", "designer": "Designer", "developer": "Developer",
-               "qa": "QA", "account_manager": "Account manager"}
+               "qa": "QA", "account_manager": "Assistant manager"}
 
 
 def workspace_for(m: TeamMember) -> str:

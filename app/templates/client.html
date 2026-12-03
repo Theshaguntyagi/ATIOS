@@ -8,7 +8,7 @@
   <div class="row" style="gap:16px;flex-wrap:nowrap">
     <span class="avatar lg {{ avc(client.id + 3) }}" style="border-radius:16px">{{ initials(client.name) }}</span>
     <div><h1>{{ client.name }}</h1>
-      <p class="sub" style="margin-top:2px">Account manager: {{ names.get(client.account_manager_id, 'not set') }}{% if client.jira_project_key %} · Jira {{ client.jira_project_key }}{% endif %} · client since {{ client.created_at.strftime('%b %Y') }}</p></div>
+      <p class="sub" style="margin-top:2px">Assistant manager: {{ names.get(client.account_manager_id, 'not set') }}{% if client.jira_project_key %} · Jira {{ client.jira_project_key }}{% endif %} · client since {{ client.created_at.strftime('%b %Y') }}</p></div>
   </div>
   {% if can_manage %}<div class="row">
     <a class="btn" href="/ops/ai#client-{{ client.id }}">{{ icon('star', 16) }} Playbook &amp; lessons</a>

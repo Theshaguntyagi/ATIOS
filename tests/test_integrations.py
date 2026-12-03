@@ -493,7 +493,7 @@ def test_slack_approve_refused_for_non_am_and_bad_signature(factory, jw, drafted
               "actions": [{"action_id": "approve_draft", "value": str(drafted)}]}
     c = app_client()
     assert slack_post(c, action).status_code == 200
-    assert "Only the client's account manager" in replies[0]
+    assert "Only the client's assistant manager" in replies[0]
     assert slack_post(c, action, secret="nope").status_code == 401
     assert slack_post(c, action, ts=str(int(time.time()) - 600)).status_code == 401
     with factory() as s:

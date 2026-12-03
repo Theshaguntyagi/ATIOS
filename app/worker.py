@@ -163,6 +163,17 @@ def render(session: Session, event: OutboxEvent, settings: Settings) -> Message:
                                  f"{settings.base_url}/tasks/{task.id}")
         return Message(dest, f"{who} mentioned you on *{task.title}*: "
                              f"{p.get('excerpt', '')}\n{settings.base_url}/tasks/{task.id}")
+    if event.event_type == EventType.TASKS_RESCHEDULED:
+        task = _task(session, p["task_id"])
+        dest = _am_slack(session, p.get("client_id"), settings) or _triage(settings)
+        changes = p.get("changes") or []
+        lines = "\n".join(f"• {c['title']}: {c['old']} → {c['new']}" for c in changes[:10])
+        more = f"\n…and {len(changes) - 10} more" if len(changes) > 10 else ""
+        return Message(
+            dest,
+            f"*{task.title}* slipped {p.get('days')} day(s) in Jira, so {len(changes)} "
+            f"dependent task(s) moved:\n{lines}{more}\n{settings.base_url}/tasks/{task.id}",
+        )
     raise UnknownEvent(f"unknown event type {event.event_type!r}")
 
 

@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     jira_email: str = ""
     jira_api_token: str = ""
     jira_webhook_secret: str = ""
+    # Sprint custom field (Jira Software). customfield_10020 on most Cloud sites; check
+    # /rest/api/3/field for "Sprint". A task without its own due date follows its sprint's end.
+    jira_sprint_field: str = "customfield_10020"
 
     # Fireflies (GraphQL API + webhook at {BASE_URL}/webhooks/fireflies)
     fireflies_api_key: str = ""

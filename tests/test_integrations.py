@@ -5,6 +5,7 @@ import hmac
 import json
 import time
 from dataclasses import dataclass, field
+from datetime import date
 from urllib.parse import urlencode
 
 import pytest
@@ -219,6 +220,66 @@ def test_jira_done_walks_legal_path_and_unblocks_child(factory, jw):
                                      AuditEvent.action == "status_changed",
                                      AuditEvent.actor == "system:jira"))]
     assert steps == [("ready", "in_progress"), ("in_progress", "done")]
+
+
+def sprint_event(key, end, state="active", duedate=None):
+    event = issue_event(key, "indeterminate", duedate)
+    event["issue"]["fields"]["customfield_10020"] = [
+        {"id": 1, "name": "Sprint 1", "state": "closed", "endDate": "2026-01-01T00:00:00.000Z"},
+        {"id": 2, "name": "Sprint 2", "state": state, "endDate": f"{end}T17:00:00.000Z"}]
+    return event
+
+
+def set_due(factory, tid, d):
+    with factory.begin() as s:
+        s.get(Task, tid).due_date = date.fromisoformat(d)
+
+
+def test_jira_sprint_end_sets_due_date_when_issue_has_none(factory, jw):
+    link(factory, jw["dev"], "DEV-1", "10001")
+    r = post_jira(app_client(), sprint_event("DEV-1", "2026-12-12"))
+    assert "(sprint end)" in r.json()["result"]
+    assert str(task(factory, jw["dev"]).due_date) == "2026-12-12"
+
+
+def test_jira_own_due_date_beats_sprint_end(factory, jw):
+    link(factory, jw["dev"], "DEV-1", "10001")
+    post_jira(app_client(), sprint_event("DEV-1", "2026-12-12", duedate="2026-12-05"))
+    assert str(task(factory, jw["dev"]).due_date) == "2026-12-05"
+
+
+def test_jira_slip_moves_downstream_dates_and_alerts_am(factory, jw):
+    link(factory, jw["dev"], "DEV-1", "10001")
+    set_due(factory, jw["dev"], "2026-12-10")
+    set_due(factory, jw["qa"], "2026-12-14")
+    r = post_jira(app_client(), sprint_event("DEV-1", "2026-12-17"))  # slips 7 days
+    assert "1 downstream moved" in r.json()["result"]
+    assert str(task(factory, jw["qa"]).due_date) == "2026-12-21"
+    notifier = drain(factory)
+    assert any(d == "U_AM" and "slipped 7 day(s)" in t and "QA page" in t
+               for d, t in notifier.sent)
+    with factory() as s:
+        audit_row = s.scalars(select(AuditEvent).where(
+            AuditEvent.entity_id == jw["qa"], AuditEvent.action == "due_date_changed")).one()
+    assert audit_row.data["because_of"] == jw["dev"]
+
+
+def test_jira_earlier_date_does_not_pull_downstream_in(factory, jw):
+    link(factory, jw["dev"], "DEV-1", "10001")
+    set_due(factory, jw["dev"], "2026-12-10")
+    set_due(factory, jw["qa"], "2026-12-14")
+    post_jira(app_client(), issue_event("DEV-1", "indeterminate", "2026-12-08"))
+    assert str(task(factory, jw["dev"]).due_date) == "2026-12-08"
+    assert str(task(factory, jw["qa"]).due_date) == "2026-12-14"
+
+
+def test_jira_payload_without_date_fields_keeps_due_date(factory, jw):
+    link(factory, jw["dev"], "DEV-1", "10001")
+    set_due(factory, jw["dev"], "2026-12-10")
+    event = issue_event("DEV-1", "indeterminate")
+    del event["issue"]["fields"]["duedate"]
+    post_jira(app_client(), event)
+    assert str(task(factory, jw["dev"]).due_date) == "2026-12-10"
 
 
 def test_jira_bad_signature_and_replay(factory, jw):

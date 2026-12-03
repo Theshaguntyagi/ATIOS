@@ -94,6 +94,22 @@ def from_event(s: Session, event_type: str, p: dict[str, Any]) -> None:
         else:
             notify(s, p["member_id"], "mention", f"{who} mentioned you on “{task.title}”",
                    f"/tasks/{task.id}#comments", p.get("excerpt", ""), skip=p.get("by"))
+    elif event_type == E.TASKS_RESCHEDULED:
+        task = s.get(Task, p["task_id"])
+        if task is None:
+            return
+        changes = p.get("changes") or []
+        body = "; ".join(f"{c['title']} → {c['new']}" for c in changes[:5])
+        for mid in account_managers(s, p.get("client_id")):
+            notify(s, mid, "status", f"“{task.title}” slipped {p.get('days')} day(s): "
+                   f"{len(changes)} dependent task(s) moved", f"/tasks/{task.id}", body)
+        # Each moved task's assignee hears about their own new date.
+        for c in changes:
+            moved = s.get(Task, c["task_id"])
+            if moved is not None and moved.assignee_id:
+                notify(s, moved.assignee_id, "status",
+                       f"New due date for “{moved.title}”: {c['new']}", f"/tasks/{moved.id}",
+                       f"Moved because “{task.title}” slipped in Jira.")
 
 
 def unread_count(s: Session, member_id: int) -> int:

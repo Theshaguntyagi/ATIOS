@@ -22,6 +22,7 @@ from app import audit
 from app.enums import TaskStatus
 from app.models import Client, JiraWorklog, OutboxEvent, Request, Task
 from app.outbox import EventType, enqueue
+from app.schedule import cascade_slip
 from app.state_machine import ExternalStatusConflict, InvalidTransition, system_transition
 from app.throttle import call as throttled
 
@@ -144,14 +145,17 @@ def _apply_issue(session: Session, issue: dict[str, Any]) -> str:
     fields = issue.get("fields") or {}
     notes = []
 
-    due_raw = fields.get("duedate")
-    new_due = date.fromisoformat(due_raw) if due_raw else None
-    if new_due != task.due_date:
+    new_due, why = effective_due_date(fields)
+    if why != "absent" and new_due != task.due_date:
+        old_due = task.due_date
         audit.record(session, ACTOR, "task", task.id, "due_date_changed",
-                     old=task.due_date.isoformat() if task.due_date else None,
-                     new=new_due.isoformat() if new_due else None)
+                     old=old_due.isoformat() if old_due else None,
+                     new=new_due.isoformat() if new_due else None, source=why)
         task.due_date = new_due
-        notes.append(f"due {new_due}")
+        notes.append(f"due {new_due}" + (" (sprint end)" if why == "sprint" else ""))
+        moved = cascade_slip(session, task.id, old_due, new_due, ACTOR)
+        if moved:
+            notes.append(f"{len(moved)} downstream moved")
 
     # Remaining Estimate: fields.timetracking.remainingEstimateSeconds, else fields.timeestimate
     tt = fields.get("timetracking") or {}
@@ -176,6 +180,28 @@ def _apply_issue(session: Session, issue: dict[str, Any]) -> str:
                     {"task_id": task.id, "jira_key": task.jira_key, "detail": str(exc)})
             notes.append("status conflict")
     return f"{task.jira_key}: " + (", ".join(notes) or "no change")
+
+
+def effective_due_date(fields: dict[str, Any]) -> tuple[date | None, str]:
+    """The task's target date from a Jira issue: its own due date, else the end of the sprint
+    it sits in (the latest open sprint if it was carried over). Returns (date, source) where
+    source is "duedate", "sprint", "cleared" or "absent" (payload says nothing about dates)."""
+    from app.config import get_settings
+
+    due_raw = fields.get("duedate")
+    if due_raw:
+        return date.fromisoformat(str(due_raw)[:10]), "duedate"
+    sprints = fields.get(get_settings().jira_sprint_field)
+    if isinstance(sprints, list):
+        ends = []
+        for sp in sprints:
+            if isinstance(sp, dict) and sp.get("endDate") and sp.get("state") != "closed":
+                ends.append(date.fromisoformat(str(sp["endDate"])[:10]))
+        if ends:
+            return max(ends), "sprint"
+    if "duedate" in fields:
+        return None, "cleared"
+    return None, "absent"
 
 
 def _apply_worklog(session: Session, event: str, worklog: dict[str, Any]) -> str:

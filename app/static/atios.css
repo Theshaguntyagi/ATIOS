@@ -248,7 +248,7 @@ a.grid-row:hover, .grid-row.hover:hover { background: var(--subtle); text-decora
 .row-sub { font-size: 13px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 .src { width: 32px; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
 .src.gmail { background: var(--red-soft); color: var(--red); }
-.src.fireflies { background: var(--violet-soft); color: var(--violet); }
+.src.fireflies, .src.otter { background: var(--violet-soft); color: var(--violet); }
 .src.whatsapp { background: var(--green-soft); color: var(--green); }
 .src.slack { background: var(--amber-soft); color: var(--amber); }
 .src.manual { background: var(--line-soft); color: var(--ink-2); }

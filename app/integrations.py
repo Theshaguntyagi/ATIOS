@@ -102,6 +102,9 @@ def status(s: Session, settings: Settings) -> list[Integration]:
                                       settings.fireflies_webhook_secret),
                     "Event: meeting.transcribed", [("Webhook URL", f"{base}/webhooks/fireflies")],
                     latest(_last_delivery(s, "fireflies"), ff_sent), ff_err),
+        Integration("Otter.ai (via Zapier)", bool(settings.otter_webhook_secret),
+                    "Zap: Otter “New Recording” → Webhooks POST, header X-ATIOS-Token",
+                    [("Webhook URL", f"{base}/webhooks/otter")], _last_request(s, Source.OTTER)),
         Integration("WhatsApp (Twilio)", bool(settings.twilio_account_sid and
                                               settings.twilio_auth_token),
                     "Voice notes transcribed via the gateway" if settings.llm_base_url else

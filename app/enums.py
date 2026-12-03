@@ -50,6 +50,7 @@ class OutboxStatus(StrEnum):
 class Source(StrEnum):
     GMAIL = "gmail"
     FIREFLIES = "fireflies"
+    OTTER = "otter"
     WHATSAPP = "whatsapp"
     MANUAL = "manual"
     SLACK = "slack"

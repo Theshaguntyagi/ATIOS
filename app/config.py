@@ -70,6 +70,9 @@ class Settings(BaseSettings):
     fireflies_api_key: str = ""
     fireflies_webhook_secret: str = ""
 
+    # Otter.ai via Zapier -> POST {BASE_URL}/webhooks/otter with header X-ATIOS-Token
+    otter_webhook_secret: str = ""
+
     # Slack interactivity (Approve button): request URL {BASE_URL}/slack/interactions
     slack_signing_secret: str = ""
 

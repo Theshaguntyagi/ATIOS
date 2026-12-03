@@ -31,10 +31,10 @@ STATUS_LABELS = {
     TaskStatus.IN_PROGRESS: "In progress", TaskStatus.IN_REVIEW: "In review",
     TaskStatus.DONE: "Done",
 }
-SOURCE_LABELS = {"gmail": "Email", "fireflies": "Meeting transcript", "whatsapp": "WhatsApp",
-                 "slack": "Slack message", "manual": "Manual"}
-SOURCE_ICONS = {"gmail": "mail", "fireflies": "video", "whatsapp": "mic", "slack": "chat",
-                "manual": "file"}
+SOURCE_LABELS = {"gmail": "Email", "fireflies": "Meeting transcript", "otter": "Otter transcript",
+                 "whatsapp": "WhatsApp", "slack": "Slack message", "manual": "Manual"}
+SOURCE_ICONS = {"gmail": "mail", "fireflies": "video", "otter": "video", "whatsapp": "mic",
+                "slack": "chat", "manual": "file"}
 ROLE_LABELS = {"copywriter": "Copywriter", "designer": "Designer", "developer": "Developer",
                "qa": "QA", "account_manager": "Assistant manager"}
 

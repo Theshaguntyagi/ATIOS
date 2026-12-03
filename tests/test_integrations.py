@@ -413,6 +413,38 @@ def test_fireflies_webhook_fetches_and_ingests_with_attendee_matching(factory, j
     assert req.raw_payload["subject"] == "Meeting: Kickoff"
 
 
+OTTER_SECRET = "otter-secret"
+
+
+def post_otter(c, payload, token=OTTER_SECRET):
+    return c.post("/webhooks/otter", json=payload, headers={"x-atios-token": token})
+
+
+def test_otter_transcript_becomes_request_matched_by_attendee(factory, jw):
+    with factory.begin() as s:
+        s.add(ClientContact(client_id=jw["client"], channel=Source.GMAIL, identity="@acme.com"))
+    c = app_client(otter_webhook_secret=OTTER_SECRET)
+    payload = {"otid": "rec-1", "title": "Weekly sync",
+               "attendees": "me@gmail.com, jo@acme.com",
+               "segments": [{"speaker": "Jo", "text": "We need a new landing page."},
+                            {"speaker": "Amy", "text": "Sure."}]}
+    r = post_otter(c, payload)
+    assert r.status_code == 200 and r.json()["result"] == "queued", r.text
+    with factory() as s:
+        req = s.get(Request, r.json()["request_id"])
+    assert req.source == Source.OTTER and req.client_id == jw["client"]
+    assert req.raw_payload["subject"] == "Meeting: Weekly sync"
+    assert "Jo: We need a new landing page." in req.raw_payload["body"]
+    assert post_otter(c, payload).json()["result"] == "duplicate"  # Zap retried
+
+
+def test_otter_rejects_wrong_token_and_unconfigured(factory, jw):
+    assert post_otter(app_client(), {"id": "x", "transcript": "hi"}).status_code == 503
+    c = app_client(otter_webhook_secret=OTTER_SECRET)
+    assert post_otter(c, {"id": "x", "transcript": "hi"}, token="nope").status_code == 401
+    assert post_otter(c, {"id": "x", "transcript": ""}).json()["result"].startswith("ignored")
+
+
 def test_fireflies_v1_payload_shape(factory, jw):
     assert post_ff(app_client(), {"eventType": "Transcription completed", "meetingId": "OLD"}
                    ).json() == {"result": "queued"}

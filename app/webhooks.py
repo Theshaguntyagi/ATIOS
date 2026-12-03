@@ -10,6 +10,8 @@ Signature schemes (checked against vendor docs, 2026-10):
   (Fireflies V1 sends the bare hex digest; both forms accepted).
 - Slack: X-Slack-Signature = "v0=" + hex(HMAC-SHA256(secret, "v0:{ts}:{body}")), ts within 5 min.
 - Twilio: X-Twilio-Signature checked with Twilio's own RequestValidator against the public URL.
+- Otter (via Zapier, which can't sign): X-ATIOS-Token == OTTER_WEBHOOK_SECRET, constant-time;
+  replays are idempotent through UNIQUE (source, external_id) on the recording id.
 """
 
 import hashlib
@@ -27,7 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
-from app import fireflies, jira, whatsapp
+from app import fireflies, jira, otter, whatsapp
 from app.audit import member_actor
 from app.config import Settings
 from app.models import Client, TeamMember, WebhookDelivery
@@ -163,6 +165,23 @@ def build_router(
                 return {"result": "duplicate"}
             enqueue(s, EventType.FIREFLIES_FETCH, {"meeting_id": mid})
         return {"result": "queued"}
+
+    @router.post("/webhooks/otter")
+    async def otter_webhook(request: Request) -> dict[str, Any]:
+        guard("otter", settings.otter_webhook_secret)
+        sent = request.headers.get("x-atios-token") or ""
+        if not hmac.compare_digest(sent.encode(), settings.otter_webhook_secret.encode()):
+            raise bad_signature("otter")
+        try:
+            payload = json.loads(await request.body() or b"{}")
+        except ValueError as exc:
+            raise HTTPException(400, "body must be JSON") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(400, "body must be a JSON object")
+        with factory.begin() as s:
+            result, rid = otter.ingest(s, payload)
+        log.info("otter webhook: %s", result)
+        return {"result": result, "request_id": rid}
 
     @router.post("/webhooks/twilio")
     async def twilio_webhook(request: Request) -> Response:
